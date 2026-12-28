@@ -37,6 +37,7 @@ Step-by-step guides for MetaMask and Trust Wallet: [tipboxcoin.net/#ag](https://
 | Block time | 5 seconds (target), difficulty adjusts at every block |
 | Maximum supply | 100,000,000 TIPX |
 | Distribution | 80% mining, 20% project reserve |
+| Reserve lock | One tenth opens each year, the first on 28 December 2027 (UTC). [Dates and contract](https://tipboxcoin.net/lock/), `0xb3245B2b589bEDd56F0cF527F70DF2a3EE34b3C6` |
 | Block reward | 1.5855 TIPX, halves every 25,228,800 blocks (about 4 years) |
 | Fees | EIP-1559, base fee is burned |
 | Contracts | EVM. Deployment needs permission from the network administration |
@@ -55,7 +56,7 @@ bash consensus/ethash/rx/derle.sh      # builds RandomX (needs g++ and cmake)
 CGO_ENABLED=1 go build -tags netgo,osusergo -o tipboxcoin ./cmd/geth
 ```
 
-The contracts are in [`contracts/`](contracts): `BahsisHavuzu.sol` (tip pools), `TipBox.sol` (direct tips and gift links), `TokenFabrikasi.sol` (tokens of businesses). They are part of the first block and have no upgrade function.
+The contracts are in [`contracts/`](contracts): `BahsisHavuzu.sol` (tip pools), `TipBox.sol` (direct tips and gift links), `TokenFabrikasi.sol` (tokens of businesses). They are part of the first block and have no upgrade function. `ReserveLock.sol` holds the project reserve; it was deployed later and has no upgrade function either.
 
 ## Licence
 
