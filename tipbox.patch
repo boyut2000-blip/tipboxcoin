@@ -4173,9 +4173,75 @@ index e099755..1d8abb1 100644
  
  	// Start up the node itself
  	utils.StartNode(ctx, stack, isConsole)
+diff --git a/cmd/geth/metin_test.go b/cmd/geth/metin_test.go
+new file mode 100644
+index 0000000..3694cb2
+--- /dev/null
++++ b/cmd/geth/metin_test.go
+@@ -0,0 +1,60 @@
++package main
++
++import (
++	"io/fs"
++	"path"
++	"regexp"
++	"testing"
++)
++
++// Bir sayfanin betiklerinde metni olmayan anahtar ekranda ham adiyla gorunur ("gvH").
++// Her sayfanin her anahtari, o sayfanin kendi yukledigi dosyalarda bulunmali.
++func TestSayfaMetinleri(t *testing.T) {
++	anahtar := regexp.MustCompile(`data-(?:t|tp|ta|baslik)="([^"]+)"`)
++	betik := regexp.MustCompile(`<script src="([^"?]+)`)
++	cagri := regexp.MustCompile(`\bt\('([A-Za-z0-9_]+)'[,)]`)
++	metin := regexp.MustCompile(`(?m)(?:^\s*([A-Za-z0-9_]+): \[|\b([A-Za-z0-9_]+): METIN\.)`)
++	sayfa := 0
++	bak := func(yol string) {
++		h, err := tbweb.ReadFile(yol)
++		if err != nil {
++			t.Fatal(err)
++		}
++		var1, aranan := map[string]bool{}, anahtar.FindAllStringSubmatch(string(h), -1)
++		for _, b := range betik.FindAllStringSubmatch(string(h), -1) {
++			d := path.Join(path.Dir(yol), b[1])
++			if path.IsAbs(b[1]) {
++				d = path.Join("tbweb/site", b[1])
++			}
++			v, err := tbweb.ReadFile(d)
++			if err != nil {
++				t.Fatal(yol, b[1], err)
++			}
++			for _, m := range metin.FindAllStringSubmatch(string(v), -1) {
++				var1[m[1]+m[2]] = true
++			}
++			aranan = append(aranan, cagri.FindAllStringSubmatch(string(v), -1)...)
++		}
++		for _, a := range aranan {
++			if !var1[a[1]] {
++				t.Errorf("%s: %q icin metin yok", yol, a[1])
++			}
++		}
++		if len(aranan) < 15 {
++			t.Errorf("%s: yalnizca %d anahtar", yol, len(aranan))
++		}
++		sayfa++
++	}
++	if err := fs.WalkDir(tbweb, "tbweb/site", func(yol string, d fs.DirEntry, err error) error {
++		if err == nil && d.Name() == "index.html" {
++			bak(yol)
++		}
++		return err
++	}); err != nil {
++		t.Fatal(err)
++	}
++	bak("tbweb/bahsis/index.html")
++	if sayfa < 8 {
++		t.Fatal("sayfa sayisi", sayfa)
++	}
++}
 diff --git a/cmd/geth/panel.go b/cmd/geth/panel.go
 new file mode 100644
-index 0000000..cbdcc73
+index 0000000..7a5d5ae
 --- /dev/null
 +++ b/cmd/geth/panel.go
 @@ -0,0 +1,965 @@
@@ -4229,7 +4295,7 @@ index 0000000..cbdcc73
 +	tbYeniYarilanma = 25_228_800       // blok; 5 saniyelik blokla yaklasik 4 yil
 +	tbDonem         = 40               // bu kadar yarilanmadan sonra odul biter
 +	tbIsaret        = "TipBoxCoin-RX2" // bu surumun ag kurallariyla kurulmus agin isareti
-+	tbSurum         = "4.3.1"
++	tbSurum         = "4.3.2"
 +)
 +
 +var (
@@ -21285,10 +21351,10 @@ index 0000000..a658d45
 +});
 diff --git a/cmd/geth/tbweb/site/diller.js b/cmd/geth/tbweb/site/diller.js
 new file mode 100644
-index 0000000..aa3bae6
+index 0000000..40e1813
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/diller.js
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,184 @@
 +'use strict';
 +// Sira: Turkce, Ingilizce, Almanca, Ispanyolca, Fransizca, Rusca, Arapca, Cince (basit), Portekizce, Japonca, Korece
 +const DILLER = [['tr', 'Türkçe', 'tr-TR'], ['en', 'English', 'en-US'], ['de', 'Deutsch', 'de-DE'], ['es', 'Español', 'es-ES'], ['fr', 'Français', 'fr-FR'], ['ru', 'Русский', 'ru-RU'], ['ar', 'العربية', 'ar-u-nu-latn'], ['zh', '简体中文', 'zh-CN'], ['pt', 'Português', 'pt-BR'], ['ja', '日本語', 'ja-JP'], ['ko', '한국어', 'ko-KR']];
@@ -21359,6 +21425,7 @@ index 0000000..aa3bae6
 +  s8y: ['Bilgisayarınla kazabilir ya da TIPX’i olan birinden alabilirsin. TIPX henüz hiçbir borsada yok; USDT köprüsü yol planındadır.', 'Mine it with your computer or get it from someone who has some. TIPX is not on any exchange yet; the USDT bridge is on the roadmap.', 'Mine mit deinem Computer oder erhalte es von jemandem, der TIPX hat. TIPX ist noch an keiner Börse; die USDT-Brücke steht im Fahrplan.', 'Mínalo con tu ordenador o recíbelo de alguien que tenga. TIPX aún no está en ningún exchange; el puente con USDT está en la hoja de ruta.', 'Minez avec votre ordinateur ou recevez-en d’une personne qui en possède. Le TIPX n’est encore sur aucune plateforme ; le pont USDT figure dans la feuille de route.', 'Майните на компьютере или получите у того, у кого он есть. TIPX пока нет ни на одной бирже; мост к USDT есть в плане развития.', 'عدّنه بحاسوبك أو احصل عليه ممن يملكه. لا يوجد TIPX في أي منصة تداول بعد، وجسر USDT ضمن خارطة الطريق.', '可以用电脑挖矿，或从持有者那里获得。TIPX 尚未在任何交易所上线，USDT 跨链桥在路线图中。', 'Minere com seu computador ou receba de alguém que tenha. O TIPX ainda não está em nenhuma corretora; a ponte com USDT está nos próximos passos.', 'パソコンでマイニングするか、持っている人から受け取ります。TIPXはまだどの取引所にもありません。USDTとのブリッジは今後の予定に入っています。', '컴퓨터로 채굴하거나 가진 사람에게서 받으세요. TIPX는 아직 어떤 거래소에도 없으며, USDT 브리지는 앞으로의 계획에 있습니다.'],
 +  s8k: ['Bilgisayarınla kazabilir ya da TIPX’i olan birinden alabilirsin. TIPX henüz hiçbir borsada yok. Köprü, TIPX’i BNB Smart Chain’e taşır.', 'Mine it with your computer or get it from someone who has some. TIPX is not on any exchange yet. The bridge moves TIPX to BNB Smart Chain.', 'Mine mit deinem Computer oder erhalte es von jemandem, der TIPX hat. TIPX ist noch an keiner Börse. Die Brücke bringt TIPX auf die BNB Smart Chain.', 'Mínalo con tu ordenador o recíbelo de alguien que tenga. TIPX aún no está en ningún exchange. El puente lleva TIPX a BNB Smart Chain.', 'Minez avec votre ordinateur ou recevez-en d’une personne qui en possède. Le TIPX n’est encore sur aucune plateforme. Le pont transfère des TIPX vers BNB Smart Chain.', 'Майните на компьютере или получите у того, у кого он есть. TIPX пока нет ни на одной бирже. Мост переводит TIPX в BNB Smart Chain.', 'عدّنه بحاسوبك أو احصل عليه ممن يملكه. لا يوجد TIPX في أي منصة تداول بعد. ينقل الجسر TIPX إلى BNB Smart Chain.', '可以用电脑挖矿，或从持有者那里获得。TIPX 尚未在任何交易所上线。跨链桥可将 TIPX 转到 BNB Smart Chain。', 'Minere com seu computador ou receba de alguém que tenha. O TIPX ainda não está em nenhuma corretora. A ponte leva TIPX para a BNB Smart Chain.', 'パソコンでマイニングするか、持っている人から受け取ります。TIPXはまだどの取引所にもありません。ブリッジでTIPXをBNB Smart Chainへ移動できます。', '컴퓨터로 채굴하거나 가진 사람에게서 받으세요. TIPX는 아직 어떤 거래소에도 없습니다. 브리지로 TIPX를 BNB Smart Chain으로 옮길 수 있습니다.'],
 +  kpKo: ['Köprü', 'Bridge', 'Brücke', 'Puente', 'Pont', 'Мост', 'الجسر', '跨链桥', 'Ponte', 'ブリッジ', '브리지'],
++  gvH: ['Güvenlik incelemesi', 'Security review', 'Sicherheitsprüfung', 'Revisión de seguridad', 'Revue de sécurité', 'Проверка безопасности', 'المراجعة الأمنية', '安全审查', 'Revisão de segurança', 'セキュリティレビュー', '보안 검토'],
 +  m1: ['Cüzdanlar', 'Wallets', 'Wallets', 'Billeteras', 'Portefeuilles', 'Кошельки', 'المحافظ', '钱包', 'Carteiras', 'ウォレット', '지갑'],
 +  m4: ['Sorular', 'Questions', 'Fragen', 'Preguntas', 'Questions', 'Вопросы', 'الأسئلة', '常见问题', 'Perguntas', '質問', '질문'],
 +  m5: ['Gezgin', 'Explorer', 'Explorer', 'Explorador', 'Explorateur', 'Обозреватель', 'المستكشف', '浏览器', 'Explorador', '探索', '탐색기'],
@@ -27973,10 +28040,10 @@ index 0000000..cbef6d8
 +Sitemap: https://tipboxcoin.net/sitemap.xml
 diff --git a/cmd/geth/tbweb/site/sayfa-metin.js b/cmd/geth/tbweb/site/sayfa-metin.js
 new file mode 100644
-index 0000000..f9f09b2
+index 0000000..816b972
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/sayfa-metin.js
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,132 @@
 +'use strict';
 +// Kazim, tokenomi ve whitepaper sayfalarinin metinleri. Sira diller.js ile aynidir.
 +Object.assign(METIN, {
@@ -28100,7 +28167,6 @@ index 0000000..f9f09b2
 +  klCp: ['Derleyici', 'Compiler', 'Compiler', 'Compilador', 'Compilateur', 'Компилятор', 'المترجم البرمجي', '编译器', 'Compilador', 'コンパイラー', '컴파일러'],
 +  tkPk: ['Ağ kurulurken bir kez oluştu ve bir kontratta kilitlidir. Her yıl onda biri açılır.', 'Created once, when the network started, and locked in a contract. One tenth of it opens each year.', 'Einmalig beim Start des Netzwerks entstanden und in einem Vertrag gesperrt. Jedes Jahr wird ein Zehntel frei.', 'Se creó una sola vez, al iniciar la red, y está bloqueada en un contrato. Cada año se libera una décima parte.', 'Créée une seule fois, au lancement du réseau, et verrouillée dans un contrat. Un dixième se libère chaque année.', 'Создан один раз при запуске сети и заблокирован в контракте. Каждый год открывается одна десятая.', 'أُنشئ مرة واحدة عند إطلاق الشبكة وهو مقفل في عقد. يُفتح عُشره كل عام.', '在网络启动时一次性产生，并锁定在合约中，每年解锁十分之一。', 'Criada uma única vez, no início da rede, e travada em um contrato. A cada ano, um décimo é liberado.', 'ネットワークの開始時に一度だけ作られ、コントラクトでロックされています。毎年10分の1ずつ解除されます。', '네트워크가 시작될 때 한 번만 만들어졌으며 계약에 잠겨 있습니다. 매년 10분의 1씩 풀립니다.'],
 +  tkRk: ['Bu, açılan bölümler için plandır. Kontrat her bölümü günü gelene kadar kilitli tutar.', 'This is the plan for the parts that open. The contract keeps each part locked until its date.', 'Das ist der Plan für die freigegebenen Teile. Der Vertrag hält jeden Teil bis zu seinem Termin gesperrt.', 'Este es el plan para las partes que se liberan. El contrato mantiene bloqueada cada parte hasta su fecha.', 'C’est le plan pour les parts libérées. Le contrat garde chaque part verrouillée jusqu’à sa date.', 'Это план для открывающихся частей. До своей даты каждая часть остаётся заблокированной в контракте.', 'هذه خطة للأجزاء التي تُفتح. ويُبقي العقد كل جزء مقفلًا حتى موعده.', '这是解锁部分的使用计划。每一部分在到期前都由合约锁定。', 'Este é o plano para as partes liberadas. O contrato mantém cada parte travada até a sua data.', 'これは解除された分の使い道の計画です。各回の分は、期日までコントラクトでロックされます。', '이것은 풀린 몫에 대한 계획입니다. 계약은 각 몫을 해당 날짜까지 잠가 둡니다.'],
-+  gvH: ['Güvenlik incelemesi', 'Security review', 'Sicherheitsprüfung', 'Revisión de seguridad', 'Revue de sécurité', 'Проверка безопасности', 'المراجعة الأمنية', '安全审查', 'Revisão de segurança', 'セキュリティレビュー', '보안 검토'],
 +  gvA: ['Kontratlarımızı kendimiz inceledik. Bu, bağımsız bir denetim değildir.', 'We reviewed our own contracts. This is not an independent audit.', 'Wir haben unsere eigenen Verträge geprüft. Das ist kein unabhängiges Audit.', 'Hemos revisado nuestros propios contratos. Esto no es una auditoría independiente.', 'Nous avons examiné nos propres contrats. Ce n’est pas un audit indépendant.', 'Мы проверили собственные контракты. Это не независимый аудит.', 'راجعنا عقودنا بأنفسنا. هذا ليس تدقيقًا مستقلًا.', '我们审查了自己的合约。这不是独立审计。', 'Revisamos nossos próprios contratos. Isto não é uma auditoria independente.', '自分たちのコントラクトを自ら点検しました。独立した監査ではありません。', '우리 컨트랙트를 직접 검토했습니다. 독립 감사가 아닙니다.'],
 +  gvY: ['Rapor Türkçe ve İngilizce hazırlandı.', 'The report is available in English and Turkish.', 'Den Bericht gibt es auf Englisch und Türkisch.', 'El informe está disponible en inglés y turco.', 'Le rapport existe en anglais et en turc.', 'Отчёт доступен на английском и турецком языках.', 'التقرير متاح بالإنجليزية والتركية.', '报告提供英文和土耳其文版本。', 'O relatório está disponível em inglês e turco.', 'レポートは英語とトルコ語で読めます。', '보고서는 영어와 튀르키예어로 볼 수 있습니다.'],
 +  gv1: ['Kritik bulgu', 'Critical findings', 'Kritische Befunde', 'Hallazgos críticos', 'Constats critiques', 'Критические замечания', 'ملاحظات حرجة', '严重问题', 'Achados críticos', '重大な指摘', '치명적 문제'],
