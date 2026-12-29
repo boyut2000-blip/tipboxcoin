@@ -3,7 +3,7 @@
 <h1 align="center">TipBoxCoin (TIPX)</h1>
 <p align="center"><b>One tip. The whole team.</b><br><a href="https://tipboxcoin.net">tipboxcoin.net</a> · <a href="https://tipboxcoin.net/whitepaper/">Whitepaper</a> · <a href="https://tipboxcoin.net/tokenomics/">Tokenomics</a> · <a href="https://tipboxcoin.net/explorer/">Explorer</a></p>
 
-TipBoxCoin is a public proof-of-work blockchain built for tips. A guest scans a QR code and leaves a tip in TIPX. A contract on the network credits it in equal parts to everyone working at the business at that moment, from the waiter to the gardener, and pays it to their own wallets every 15 days. A manager decides who is on the staff list, but cannot change the shares or withdraw the money.
+TipBoxCoin is a public proof-of-work blockchain built for tips. A guest scans a QR code and leaves a tip in TIPX or USDT. A contract credits it in equal parts to everyone working at the business at that moment, from the waiter to the gardener, and pays it to their own wallets every 15 days. A manager decides who is on the staff list, but cannot change the shares or withdraw the money.
 
 ## Mine TIPX
 
@@ -43,6 +43,23 @@ Step-by-step guides for MetaMask and Trust Wallet: [tipboxcoin.net/#ag](https://
 | Contracts | EVM. Deployment needs permission from the network administration |
 
 The [whitepaper](docs/TipBoxCoin-Whitepaper-en.pdf) also describes the limits: a young proof-of-work network has little computing power, and the code has not been audited by an independent firm yet.
+
+## Roadmap
+
+Done:
+
+- Network and mining, open since 28 December 2026
+- Project reserve locked in a contract that opens one tenth each year
+- Tips in TIPX and USDT with one QR code
+- Bridge to BNB Smart Chain with small daily limits
+
+Now: the first businesses use their pools with real teams, and more computers join the network.
+
+Next, in this order and without promised dates:
+
+1. Independent audit by an outside firm. The limits of the bridge stay small until then.
+2. TIPX / USDT market on a decentralised exchange, once the legal side is clear.
+3. Second layer for many small tips, if use grows.
 
 ## Source code and building
 
