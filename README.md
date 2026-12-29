@@ -58,7 +58,7 @@ Now: the first businesses use their pools with real teams, and more computers jo
 Next, in this order and without promised dates:
 
 1. Independent audit by an outside firm. The limits of the bridge stay small until then.
-2. TIPX / USDT market on a decentralised exchange, once the legal side is clear.
+2. TIPX / USDT market on a decentralised exchange. Rules and access may differ by country.
 3. Second layer for many small tips, if use grows.
 
 ## Source code and building
