@@ -331,19 +331,21 @@ index 0000000..c13b675
 +}
 diff --git a/cmd/geth/es_test.go b/cmd/geth/es_test.go
 new file mode 100644
-index 0000000..f80d00b
+index 0000000..7c4d422
 --- /dev/null
 +++ b/cmd/geth/es_test.go
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,375 @@
 +package main
 +
 +import (
 +	"context"
 +	"encoding/hex"
 +	"encoding/json"
++	"fmt"
 +	"math/big"
 +	"net/http"
 +	"net/http/httptest"
++	"strings"
 +	"sync"
 +	"testing"
 +
@@ -366,38 +368,98 @@ index 0000000..f80d00b
 +	return "0x" + hex.EncodeToString(r), err
 +}
 +
-+// Misafir tek kare kodda parayi secer. Yanlis eslesme bahsisi baska bir ekibe gonderir; bu yuzden kurallar burada tek tek denenir.
-+func TestEsHavuz(t *testing.T) {
-+	u, h := yeniUs(t), yeniHv(t)
-+	s := &bnbSahte{u: u, makbuzlu: map[string]bool{}}
-+	uc := httptest.NewServer(s)
-+	defer uc.Close()
++// esDeney: iki agin havuz kontrati, aralarinda sitenin sunucusu
++type esDeney struct {
++	t      *testing.T
++	u      *us // BNB Chain
++	h      *hv // TipBoxCoin
++	s      *bnbSahte
++	p      *panel
++	g      *bnbAg
++	yollar http.Handler
++	blok   uint64
++	olay   int
++}
++
++func esKur(t *testing.T) *esDeney {
++	e := &esDeney{t: t, u: yeniUs(t), h: yeniHv(t)}
++	e.s = &bnbSahte{u: e.u, makbuzlu: map[string]bool{}}
++	uc := httptest.NewServer(e.s)
++	t.Cleanup(uc.Close)
 +	srv := rpc.NewServer()
-+	dug := &esDugum{h: h}
-+	if err := srv.RegisterName("eth", dug); err != nil {
++	if err := srv.RegisterName("eth", &esDugum{h: e.h}); err != nil {
 +		t.Fatal(err)
 +	}
-+	p := &panel{sinir: yeniSinir(), veri: t.TempDir(), istemci: rpc.DialInProc(srv), odulTaban: big.NewInt(1000)}
-+	d, err := dizinAc(p)
++	e.p = &panel{sinir: yeniSinir(), veri: t.TempDir(), istemci: rpc.DialInProc(srv), odulTaban: big.NewInt(1000)}
++	d, err := dizinAc(e.p)
 +	if err != nil {
 +		t.Fatal(err)
 +	}
-+	defer d.db.Close()
-+	p.dizin = d
-+	yollar := p.gezginYollari()
-+	g := p.usdt
-+	g.rpc = []string{uc.URL}
-+	unut := func() { g.mu.Lock(); g.depo = map[string]*bnbYanit{}; g.hak = 60; g.mu.Unlock() }
-+	al := func(yol string) (int, map[string]any) {
-+		t.Helper()
-+		unut()
-+		p.sinir = yeniSinir()
-+		k := httptest.NewRecorder()
-+		yollar.ServeHTTP(k, httptest.NewRequest(http.MethodGet, yol, nil))
-+		var v map[string]any
-+		json.Unmarshal(k.Body.Bytes(), &v)
-+		return k.Code, v
++	t.Cleanup(func() { d.db.Close() })
++	e.p.dizin = d
++	t.Setenv("TIPBOX_BNB_RPC", "56="+uc.URL+",97="+uc.URL)
++	e.yollar = e.p.gezginYollari()
++	e.g = e.p.usdt
++	return e
++}
++
++func (e *esDeney) al(yol string) (int, map[string]any) {
++	e.t.Helper()
++	e.g.mu.Lock()
++	e.g.depo, e.g.hak = map[string]*bnbYanit{}, 60
++	e.g.mu.Unlock()
++	e.p.sinir = yeniSinir()
++	k := httptest.NewRecorder()
++	e.yollar.ServeHTTP(k, httptest.NewRequest(http.MethodGet, yol, nil))
++	var v map[string]any
++	json.Unmarshal(k.Body.Bytes(), &v)
++	return k.Code, v
++}
++
++func (e *esDeney) tamam(err error) {
++	e.t.Helper()
++	if err != nil {
++		e.t.Fatal(err)
 +	}
++}
++
++// ac: USDT kontratini gercek agdaki gibi herkese acik kurucuyla kurar
++func (e *esDeney) ac() {
++	e.t.Helper()
++	k := common.HexToAddress(bnbKurucu)
++	e.u.db.SetCode(k, common.FromHex("0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3"))
++	_, err := e.u.islem(adr(5), k, common.FromHex(e.g.kur[0].Veri))
++	e.tamam(err)
++	e.u.havuz, e.g.token = e.g.havuz, e.u.tok
++}
++func (e *esDeney) usdt(kim common.Address, ad, yer string) {
++	e.t.Helper()
++	e.tamam(e.u.yap(kim, "openPool", e.g.token, ad, yer))
++}
++
++// tipx, TipBoxCoin'de bir islem yapar ve olaylarini gercek agdaki gibi blok blok gezgin dizinine isler
++func (e *esDeney) tipx(kim common.Address, ad string, arg ...any) {
++	e.t.Helper()
++	e.tamam(e.h.yap(kim, 0, ad, arg...))
++	m := gMakbuz{Status: "0x1"}
++	for _, l := range e.h.db.Logs()[e.olay:] {
++		x := gLog{Address: l.Address.Hex(), Data: "0x" + hex.EncodeToString(l.Data)}
++		for _, k := range l.Topics {
++			x.Topics = append(x.Topics, k.Hex())
++		}
++		m.Logs = append(m.Logs, x)
++	}
++	e.olay += len(m.Logs)
++	e.blok++
++	b := &gBlok{Number: fmt.Sprintf("0x%x", e.blok), Hash: fmt.Sprintf("0x%064x", e.blok), Miner: strings.ToLower(adr(9).Hex()), Timestamp: fmt.Sprintf("0x%x", 1000+e.blok*5), Difficulty: "0x3e8",
++		Transactions: []gIslem{{fmt.Sprintf("0x%064x", e.blok), strings.ToLower(kim.Hex()), tbKasa, "0x0"}}}
++	e.tamam(e.p.dizin.ekle(e.blok, b, []gMakbuz{m}))
++}
++
++// Misafir tek kare kodda parayi secer. Yanlis eslesme bahsisi baska bir ekibe gonderir; bu yuzden kurallar burada tek tek denenir.
++func TestEsHavuz(t *testing.T) {
++	d := esKur(t)
++	u, h, s, p, al, tamam := d.u, d.h, d.s, d.p, d.al, d.tamam
 +	es := func(yol string) float64 { // eslesen havuzun numarasi; yoksa 0
 +		t.Helper()
 +		k, v := al(yol)
@@ -415,12 +477,6 @@ index 0000000..f80d00b
 +			t.Fatalf("%s: beklenen %v, gelen %v", yol, no, n)
 +		}
 +	}
-+	tamam := func(err error) {
-+		t.Helper()
-+		if err != nil {
-+			t.Fatal(err)
-+		}
-+	}
 +	A, B, C := adr(900), adr(901), adr(902)
 +	tipx := func(kim common.Address, ad, yer string) { t.Helper(); tamam(h.yap(kim, 0, "havuzAc", ad, yer)) }
 +	tipx(A, "Kafe X", "Lizbon") // 1
@@ -430,9 +486,8 @@ index 0000000..f80d00b
 +		t.Fatal(k, v)
 +	}
 +	// --- kurulduktan sonra
-+	u.havuz, g.token = g.havuz, u.tok
-+	u.db.SetCode(g.havuz, u.db.GetCode(u.kurT("TipPools", usDogrulayan)))
-+	usdt := func(kim common.Address, ad, yer string) { t.Helper(); tamam(u.yap(kim, "openPool", g.token, ad, yer)) }
++	d.ac()
++	usdt := d.usdt
 +	bekle("/api/es/1", 0)
 +	usdt(B, "Kafe X", "Lizbon") // 1: ayni adi tasiyan baskasinin havuzu
 +	bekle("/api/es/1", 0)
@@ -507,6 +562,151 @@ index 0000000..f80d00b
 +		{"0xab", "Çınar Otel", "Lizbon", false, false}, {"0xaa", "Çınar Otel 2", "Lizbon", false, false}, {"0xaa", "Çınar Otel", "", false, false}, {"0xaa", "ÇınarOtel", "Lizbon", false, false}} {
 +		if y := ayniIsletme(a, map[string]any{"yonetici": x.yon, "ad": x.ad, "yer": x.yer, "kapali": x.kapali}); y != x.ayni {
 +			t.Errorf("%+v: %v", x, y)
++		}
++	}
++}
++
++// Isletme bir kez onaylanir: TIPX havuzu onayli olan isletmenin USDT havuzu da onayli gorunur. Isaret misafire "bu isletme gercek"
++// dedigi icin baskasinin havuzuna hicbir yoldan gecmemelidir.
++func TestOnayTipx(t *testing.T) {
++	d := esKur(t)
++	d.ac()
++	u, tamam, yonetim := d.u, d.tamam, common.BytesToAddress([]byte{0xaa})
++	A, B, C := adr(900), adr(901), adr(902)
++	bir, iki := big.NewInt(1), big.NewInt(2)
++	d.tipx(A, "havuzAc", "Kafe X", "Lizbon") // TIPX 1
++	d.tipx(B, "havuzAc", "Kafe X", "Lizbon") // TIPX 2: ayni adla baskasi
++	d.usdt(A, "kafe  x", "Lizbon ")          // 1
++	d.usdt(B, "Kafe X", "Lizbon")            // 2: ayni adla baskasi
++	d.usdt(A, "Kafe Y", "Lizbon")            // 3: ayni kisinin baska isletmesi
++	d.usdt(A, "Kafe X", "Porto")             // 4: baska sube
++	// onay: havuzun butun sayfalarda gorunen isareti; T: TIPX havuzundan, K: USDT kontratindan, TK: ikisinden, "": onaysiz
++	bekle := func(ne string, beklenen ...string) {
++		t.Helper()
++		var onaylilar []uint64
++		k, v := d.al("/api/usdt/havuzlar?hepsi=1")
++		if k != 200 || len(v["liste"].([]any)) != len(beklenen) || v["toplam"] != float64(len(beklenen)) {
++			t.Fatal(ne, k, v)
++		}
++		for _, x := range v["liste"].([]any) {
++			m, i := "", x.(map[string]any)
++			no := int(i["id"].(float64))
++			if i["onayTipx"] == true {
++				m += "T"
++			}
++			if i["onayKendi"] == true {
++				m += "K"
++			}
++			if m != beklenen[no-1] || i["onayli"] != (m != "") {
++				t.Fatalf("%s: %d. havuzda beklenen %q, gelen %q, onayli %v", ne, no, beklenen[no-1], m, i["onayli"])
++			}
++			if m != "" {
++				onaylilar = append(onaylilar, uint64(no))
++			}
++			if _, w := d.al(fmt.Sprintf("/api/usdt/havuz/%d", no)); w["havuz"].(map[string]any)["onayli"] != (m != "") {
++				t.Fatal(ne, no, w)
++			}
++		}
++		// giris sayfasindaki liste: yalnizca onaylilar, her biri bir kez
++		_, v = d.al("/api/usdt/havuzlar")
++		if l := v["liste"].([]any); len(l) != len(onaylilar) || v["toplam"] != float64(len(onaylilar)) {
++			t.Fatal(ne, onaylilar, l)
++		}
++		for _, x := range v["liste"].([]any) {
++			if x.(map[string]any)["onayli"] != true {
++				t.Fatal(ne, "onaysiz havuz onaylilar arasinda", x)
++			}
++		}
++	}
++	bekle("onaydan once", "", "", "", "")
++	d.tipx(yonetim, "onayla", bir, true)
++	if _, v := d.al("/api/usdt/havuzlar"); len(v["liste"].([]any)) != 1 { // havuzun sayfasi henuz hic acilmadan
++		t.Fatal(v)
++	}
++	bekle("TIPX onayi", "T", "", "", "")
++	if _, v := d.al("/api/es/1"); v["es"].(map[string]any)["onayli"] != true {
++		t.Fatal(v)
++	}
++	if _, v := d.al("/api/kisi/" + A.Hex()); v["yonettigi"].([]any)[0].(map[string]any)["onayli"] != true {
++		t.Fatal(v)
++	}
++	if _, v := d.al("/api/usdt/kisi/" + A.Hex()); len(v["yonettigi"].([]any)) != 3 || v["yonettigi"].([]any)[0].(map[string]any)["id"] != 1.0 {
++		t.Fatal("onayli isletme basta degil", v)
++	}
++	// kendi agimizda kapatilan havuzun onayi durur; esi artik gosterilmez ama isletme yine gercektir
++	d.tipx(A, "kapat", bir, true)
++	bekle("TIPX havuzu kapali", "T", "", "", "")
++	d.tipx(A, "kapat", bir, false)
++	// ayni isletmenin yeni ve onaysiz bir TIPX havuzu, eskisinin onayini gecersiz kilmaz
++	d.tipx(A, "havuzAc", "Kafe X", "Lizbon") // TIPX 3
++	bekle("ikinci TIPX havuzu", "T", "", "", "")
++	// USDT kontratindaki onay oldugu gibi calisir
++	tamam(u.yap(common.HexToAddress(bnbDogrulayan), "setVerified", iki, B, true))
++	bekle("kendi onayi", "T", "K", "", "")
++	tamam(u.yap(common.HexToAddress(bnbDogrulayan), "setVerified", bir, A, true))
++	bekle("iki onay", "TK", "K", "", "")
++	d.tipx(yonetim, "onayla", bir, false)
++	bekle("TIPX onayi kalkti", "K", "K", "", "")
++	tamam(u.yap(common.HexToAddress(bnbDogrulayan), "setVerified", bir, A, false))
++	bekle("ikisi de kalkti", "", "K", "", "")
++	d.tipx(yonetim, "onayla", bir, true)
++	bekle("yeniden", "T", "K", "", "")
++
++	// --- devir: isaret, onaylanan yoneticide kalir
++	tamam(u.yap(A, "offerPool", bir, C))
++	bekle("teklif", "T", "K", "", "")
++	tamam(u.yap(C, "acceptPool", bir))
++	bekle("yalnizca USDT havuzu devredildi", "", "K", "", "")
++	d.tipx(A, "devret", bir, C)
++	d.tipx(C, "devral", bir)
++	bekle("ikisi de devredildi, yeni yonetici onaylanmadi", "", "K", "", "")
++	d.tipx(yonetim, "onayla", bir, false)
++	d.tipx(yonetim, "onayla", bir, true)
++	bekle("yeni yonetici onaylandi", "T", "K", "", "")
++
++	// --- dugum yanit vermezken sayfa calisir, yalnizca USDT kontratindaki onay gorunur
++	eski, dizin := d.p.istemci, d.p.dizin
++	d.p.istemci = nil
++	bekle("dugum yok", "", "K", "", "")
++	d.p.istemci, d.p.dizin = eski, nil
++	bekle("dizin hazir degil", "", "K", "", "")
++	d.p.dizin = dizin
++	bekle("dugum geri geldi", "T", "K", "", "")
++
++	// --- cok sayida sahte havuz ne isletme listesini ne personelin sayfasini bozar
++	S := adr(1)
++	tamam(u.yap(C, "addStaff", bir, []common.Address{S}))
++	for i := int64(0); i < 260; i++ {
++		tamam(u.yap(adr(666), "openPool", d.g.token, "Kafe X", "Lizbon"))
++		tamam(u.yap(adr(666), "addStaff", big.NewInt(5+i), []common.Address{S}))
++	}
++	if _, v := d.al("/api/usdt/kisi/" + S.Hex()); len(v["calistigi"].([]any)) != 50 || v["calistigi"].([]any)[0].(map[string]any)["id"] != 1.0 || v["calistigi"].([]any)[1].(map[string]any)["onayli"] != false {
++		t.Fatal("260 sahte havuz gercek isletmeyi gizledi", v)
++	}
++	_, v := d.al("/api/usdt/havuzlar")
++	if l := v["liste"].([]any); len(l) != 2 || l[0].(map[string]any)["id"] != 2.0 || l[1].(map[string]any)["id"] != 1.0 {
++		t.Fatal(v)
++	}
++	d.tipx(yonetim, "onayla", bir, false) // listede hatirlanan havuz, onayi kalkinca listeden cikar
++	if _, v = d.al("/api/usdt/havuzlar"); len(v["liste"].([]any)) != 1 || v["toplam"] != 1.0 {
++		t.Fatal(v)
++	}
++}
++
++// Degersiz parayla acilan deneme havuzu, gercek bir isletmenin onayini tasimaz
++func TestOnayDeneme(t *testing.T) {
++	d := esKur(t)
++	d.ac()
++	den := bnbAglari(t.TempDir())[1]
++	_, err := d.u.islem(adr(5), common.HexToAddress(bnbKurucu), common.FromHex(den.kur[0].Veri))
++	d.tamam(err)
++	d.tipx(adr(900), "havuzAc", "Kafe X", "Lizbon")
++	d.tipx(common.BytesToAddress([]byte{0xaa}), "onayla", big.NewInt(1), true)
++	d.usdt(adr(900), "Kafe X", "Lizbon")
++	d.tamam(d.u.yap(adr(900), "openPool", den.token, "Kafe X", "Lizbon"))
++	for yol, onayli := range map[string]bool{"/api/usdt/havuz/1": true, "/api/usdt-test/havuz/2": false} {
++		if k, v := d.al(yol); k != 200 || v["havuz"].(map[string]any)["ad"] != "Kafe X" || v["havuz"].(map[string]any)["onayli"] != onayli {
++			t.Fatal(yol, k, v)
 +		}
 +	}
 +}
@@ -4422,7 +4622,7 @@ index 0000000..7918a9e
 +}
 diff --git a/cmd/geth/panel.go b/cmd/geth/panel.go
 new file mode 100644
-index 0000000..d3411e4
+index 0000000..c630e8c
 --- /dev/null
 +++ b/cmd/geth/panel.go
 @@ -0,0 +1,969 @@
@@ -4476,7 +4676,7 @@ index 0000000..d3411e4
 +	tbYeniYarilanma = 25_228_800       // blok; 5 saniyelik blokla yaklasik 4 yil
 +	tbDonem         = 40               // bu kadar yarilanmadan sonra odul biter
 +	tbIsaret        = "TipBoxCoin-RX2" // bu surumun ag kurallariyla kurulmus agin isareti
-+	tbSurum         = "4.4.0"
++	tbSurum         = "4.4.1"
 +)
 +
 +var (
@@ -6029,7 +6229,7 @@ index 0000000..971898c
 +const derinSinir = 8
 diff --git a/cmd/geth/panel_gezgin.go b/cmd/geth/panel_gezgin.go
 new file mode 100644
-index 0000000..50da669
+index 0000000..3b467f2
 --- /dev/null
 +++ b/cmd/geth/panel_gezgin.go
 @@ -0,0 +1,691 @@
@@ -6700,7 +6900,7 @@ index 0000000..50da669
 +	for _, g := range bnbAglari(p.veri) { // USDT havuzlari ayni sayfalari kullanir
 +		g := g
 +		if !g.deneme {
-+			p.usdt = g // p.mu, bu islevi cagiran gezginDinle'de kilitli
++			p.usdt, g.tipxOnay = g, p.onayliTipx // p.mu, bu islevi cagiran gezginDinle'de kilitli
 +		}
 +		kisaYollar(m, g.yol, g.yol)
 +		m.HandleFunc("/api"+g.yol+"/", p.bnbYolu(g))
@@ -6902,10 +7102,10 @@ index 0000000..ff896e1
 +}
 diff --git a/cmd/geth/panel_havuz.go b/cmd/geth/panel_havuz.go
 new file mode 100644
-index 0000000..9840a43
+index 0000000..ded8055
 --- /dev/null
 +++ b/cmd/geth/panel_havuz.go
-@@ -0,0 +1,505 @@
+@@ -0,0 +1,534 @@
 +package main
 +
 +// Bahsis havuzlari: gezgin dizini, okuma uclari ve 15 gunluk otomatik dagitim gorevlisi
@@ -7267,13 +7467,42 @@ index 0000000..9840a43
 +// cuzdani, havuzun adi ve yeridir. Baskasi yoneticinin cuzdaniyla havuz acamadigi icin bu eslesme taklit edilemez.
 +// Yalnizca biri devredilirse eslesme biter. Kapali havuz eslesmez; birden cok aday varsa en yenisi alinir.
 +func ayniIsletme(a, b map[string]any) bool {
-+	duz := func(x any) string { s, _ := x.(string); return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
-+	for _, k := range []string{"yonetici", "ad", "yer"} {
-+		if duz(a[k]) != duz(b[k]) {
-+			return false
++	k := func(h map[string]any) string {
++		y, _ := h["yonetici"].(string)
++		ad, _ := h["ad"].(string)
++		yer, _ := h["yer"].(string)
++		return isletmeKimligi(y, ad, yer)
++	}
++	return k(a) == k(b) && b["kapali"] != true
++}
++
++// isletmeKimligi: bosluk ve buyuk harf farki onemsizdir
++func isletmeKimligi(yonetici, ad, yer string) string {
++	duz := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
++	return duz(yonetici) + "\n" + duz(ad) + "\n" + duz(yer)
++}
++
++// onayliTipx: bu yoneticinin kendi agimizdaki onayli isletmeleri. Isletme bir kez onaylanir; TIPX havuzunun onayi ayni
++// isletmenin USDT havuzunda da gecerlidir. Havuzu kapatmak onayi dusurmez, devretmek dusurur (havuzOzet.Devir).
++// Dugum yanit vermezse bos doner: o sirada yalnizca USDT kontratindaki onay gorunur, sayfa calismaya devam eder.
++func (p *panel) onayliTipx(yonetici common.Address) map[string]bool {
++	p.mu.RLock()
++	d := p.dizin
++	p.mu.RUnlock()
++	if d == nil {
++		return nil
++	}
++	r, err := p.havuzOku("yonettigi", yonetici)
++	if err != nil {
++		return nil
++	}
++	m, l := map[string]bool{}, r[0].([]*big.Int)
++	for i := len(l) - 1; i >= 0 && i >= len(l)-200; i-- {
++		if o := d.havuz(l[i].Uint64()); o.Onayli {
++			m[isletmeKimligi(o.Yonetici, o.Ad, o.Yer)] = true
 +		}
 +	}
-+	return b["kapali"] != true
++	return m
 +}
 +
 +func esYaz(h map[string]any) any {
@@ -10318,10 +10547,10 @@ index 0000000..efb212c
 +func pencereKoru(string) {}
 diff --git a/cmd/geth/panel_usdt.go b/cmd/geth/panel_usdt.go
 new file mode 100644
-index 0000000..a6257ba
+index 0000000..1310415
 --- /dev/null
 +++ b/cmd/geth/panel_usdt.go
-@@ -0,0 +1,695 @@
+@@ -0,0 +1,736 @@
 +package main
 +
 +// USDT bahsis havuzlari. Havuzlar BNB Chain'deki TipPools kontratindadir (tbweb/bahsis/TipPools.sol).
@@ -10400,13 +10629,15 @@ index 0000000..a6257ba
 +	kur                    []bnbKur
 +	katil                  *katilDefter
 +	istemci                *http.Client
++	tipxOnay               func(common.Address) map[string]bool // yoneticinin kendi agimizdaki onayli isletmeleri; deneme aginda bos
 +
 +	mu   sync.Mutex
 +	iyi  int // en son yanit veren uc
 +	depo map[string]*bnbYanit
 +	// sonucu sayfaya bildirilmis islemler
 +	gorulen map[string]bool
-+	hak     float64 // disariya giden istek sinirlamasi
++	tipxli  map[uint64]bool // onayi TIPX havuzundan gelen havuzlar; bir kez gorulen, en yeniler arasindan ciksa da listede kalir
++	hak     float64         // disariya giden istek sinirlamasi
 +	son     time.Time
 +}
 +
@@ -10450,7 +10681,7 @@ index 0000000..a6257ba
 +}
 +
 +func (g *bnbAg) hazirla() *bnbAg {
-+	g.istemci, g.depo, g.gorulen, g.hak, g.son = &http.Client{Timeout: 7 * time.Second}, map[string]*bnbYanit{}, map[string]bool{}, 60, time.Now()
++	g.istemci, g.depo, g.gorulen, g.tipxli, g.hak, g.son = &http.Client{Timeout: 7 * time.Second}, map[string]*bnbYanit{}, map[string]bool{}, map[uint64]bool{}, 60, time.Now()
 +	// sinama icin: TIPBOX_BNB_RPC="97=http://127.0.0.1:9545,56=http://127.0.0.1:9546|http://127.0.0.1:9547"
 +	for _, x := range strings.Split(os.Getenv("TIPBOX_BNB_RPC"), ",") {
 +		if no, u, ok := strings.Cut(x, "="); ok && no == strconv.FormatUint(g.zincir, 10) {
@@ -10669,7 +10900,7 @@ index 0000000..a6257ba
 +		return nil, err
 +	}
 +	ks := func(a common.Address) string { return strings.ToLower(a.Hex()) }
-+	y := []map[string]any{}
++	y, onay := []map[string]any{}, map[common.Address]map[string]bool{}
 +	for _, h := range l {
 +		d := h.Data
 +		if h.Id.Sign() == 0 || d.Token != g.token {
@@ -10681,8 +10912,19 @@ index 0000000..a6257ba
 +		for s := uint64(time.Now().Unix()); bos && sonraki <= s; { // dagitilacak bir sey yokken gelecekteki tarih gosterilir
 +			sonraki += havuzDonem
 +		}
++		if _, ok := onay[d.Manager]; !ok && g.tipxOnay != nil {
++			onay[d.Manager] = g.tipxOnay(d.Manager)
++		}
++		tipx := onay[d.Manager][isletmeKimligi(ks(d.Manager), d.Name, d.Place)]
++		if tipx {
++			g.mu.Lock()
++			if len(g.tipxli) < 5000 {
++				g.tipxli[h.Id.Uint64()] = true
++			}
++			g.mu.Unlock()
++		}
 +		y = append(y, map[string]any{"id": h.Id.Uint64(), "ad": d.Name, "yer": d.Place, "yonetici": ks(d.Manager), "yeniYonetici": ks(d.NextManager), "adres": ks(d.Vault),
-+			"onayli": d.Verified, "kapali": d.Closed, "personel": d.Active, "toplam": toplam.String(), "dagitilan": d.Paid.String(),
++			"onayli": d.Verified || tipx, "onayTipx": tipx, "onayKendi": d.Verified, "kapali": d.Closed, "personel": d.Active, "toplam": toplam.String(), "dagitilan": d.Paid.String(),
 +			"bekleyen": new(big.Int).Sub(toplam, d.Paid).String(), "sonraki": sonraki, "dagitilabilir": h.PayoutDue})
 +	}
 +	return y, nil
@@ -10862,24 +11104,42 @@ index 0000000..a6257ba
 +		}
 +		return map[string]any{"makbuz": m}, nil
 +	case "havuzlar": // onayli isletmeler; "hepsi" ile butun havuzlar (onaylama sayfasi)
-+		var ids []*big.Int
-+		n := 0
-+		if r.URL.Query().Get("hepsi") != "" {
-+			c, err := g.oku("count")
++		ids, alinan := []*big.Int{}, map[uint64]bool{}
++		koy := func(x uint64) {
++			if !alinan[x] {
++				alinan[x] = true
++				ids = append(ids, new(big.Int).SetUint64(x))
++			}
++		}
++		hepsi := r.URL.Query().Get("hepsi") != ""
++		c, err := g.oku("count")
++		if err != nil {
++			return nil, err
++		}
++		n := int(c[0].(*big.Int).Int64())
++		bas := n - (sayfaNo(r)-1)*50
++		if !hepsi { // USDT kontratinda onaylananlar, sonra onayi TIPX havuzundan gelenler
++			v, err := g.oku("verifiedPools", g.token, say(0), say(50))
 +			if err != nil {
 +				return nil, err
 +			}
-+			n = int(c[0].(*big.Int).Int64())
-+			for i := n - (sayfaNo(r)-1)*50; i > 0 && len(ids) < 50; i-- {
-+				ids = append(ids, say(int64(i)))
++			for _, x := range v[1].([]*big.Int) {
++				koy(x.Uint64())
 +			}
-+		} else {
-+			c, err := g.oku("verifiedPools", g.token, say(0), say(50))
-+			if err != nil {
-+				return nil, err
++			tipxli := []uint64{}
++			g.mu.Lock()
++			for x := range g.tipxli {
++				tipxli = append(tipxli, x)
 +			}
-+			ids = c[1].([]*big.Int)
-+			n = len(ids)
++			g.mu.Unlock()
++			sort.Slice(tipxli, func(i, j int) bool { return tipxli[i] > tipxli[j] })
++			for _, x := range tipxli[:min(len(tipxli), 100)] {
++				koy(x)
++			}
++			bas = n
++		}
++		for i := bas; i > 0 && i > bas-50; i-- {
++			koy(uint64(i))
 +		}
 +		h, err := g.havuzlar(ids)
 +		if err != nil {
@@ -10887,9 +11147,12 @@ index 0000000..a6257ba
 +		}
 +		l := []map[string]any{}
 +		for _, x := range h {
-+			if x != nil {
++			if x != nil && (hepsi || x["onayli"] == true && len(l) < 50) {
 +				l = append(l, x)
 +			}
++		}
++		if !hepsi {
++			n = len(l)
 +		}
 +		return map[string]any{"liste": l, "toplam": n, "adet": 50}, nil
 +	case "kisi":
@@ -10898,14 +11161,14 @@ index 0000000..a6257ba
 +		}
 +		a := common.HexToAddress(arg)
 +		type satir struct {
-+			id            *big.Int
-+			kazanc        *big.Int
++			id, kazanc    *big.Int
 +			aktif, onayli bool
++			h             map[string]any
 +		}
 +		calis, yonet := []satir{}, []satir{}
 +		if err := g.sayfali("placesOf", a, func(c []any) {
 +			for i, id := range c[1].([]*big.Int) {
-+				calis = append(calis, satir{id, c[2].([]*big.Int)[i], c[3].([]bool)[i], c[4].([]bool)[i]})
++				calis = append(calis, satir{id, c[2].([]*big.Int)[i], c[3].([]bool)[i], c[4].([]bool)[i], nil})
 +			}
 +		}); err != nil {
 +			return nil, err
@@ -10913,7 +11176,7 @@ index 0000000..a6257ba
 +		if err := g.sayfali("runsOf", a, func(c []any) {
 +			for i, id := range c[1].([]*big.Int) {
 +				if c[2].([]bool)[i] {
-+					yonet = append(yonet, satir{id, new(big.Int), true, c[3].([]bool)[i]})
++					yonet = append(yonet, satir{id, new(big.Int), true, c[3].([]bool)[i], nil})
 +				}
 +			}
 +		}); err != nil {
@@ -10922,34 +11185,41 @@ index 0000000..a6257ba
 +		y := map[string]any{}
 +		for ad, l := range map[string][]satir{"calistigi": calis, "yonettigi": yonet} {
 +			// biri, birini cok sayida sahte havuza ekleyebilir; once onayli olanlar, sonra payi cok olanlar gosterilir
-+			sort.SliceStable(l, func(i, j int) bool {
-+				if l[i].onayli != l[j].onayli {
-+					return l[i].onayli
++			sirala := func() {
++				sort.SliceStable(l, func(i, j int) bool {
++					if l[i].onayli != l[j].onayli {
++						return l[i].onayli
++					}
++					return l[i].kazanc.Cmp(l[j].kazanc) > 0
++				})
++			}
++			sirala()
++			l = l[:min(len(l), 400)]
++			for bas := 0; bas < len(l); bas += 100 {
++				dilim, ids := l[bas:min(len(l), bas+100)], []*big.Int{}
++				for _, x := range dilim {
++					ids = append(ids, x.id)
 +				}
-+				return l[i].kazanc.Cmp(l[j].kazanc) > 0
-+			})
-+			if len(l) > 100 {
-+				l = l[:100]
++				h, err := g.havuzlar(ids)
++				if err != nil {
++					return nil, err
++				}
++				for i := range dilim {
++					dilim[i].h, dilim[i].onayli = h[i], h[i]["onayli"] == true
++				}
 +			}
-+			ids := []*big.Int{}
-+			for _, x := range l {
-+				ids = append(ids, x.id)
-+			}
-+			h, err := g.havuzlar(ids)
-+			if err != nil {
-+				return nil, err
-+			}
++			sirala() // TIPX havuzundan gelen onay ancak havuzun adi okununca bellidir
 +			liste := []map[string]any{}
-+			for i, x := range l {
-+				if h[i] == nil || len(liste) >= 50 {
++			for _, x := range l {
++				if x.h == nil || len(liste) >= 50 {
 +					continue
 +				}
 +				if ad == "calistigi" {
-+					h[i]["kazanc"], h[i]["aktif"] = x.kazanc.String(), x.aktif
-+				} else if h[i]["yonetici"] != arg {
-+					h[i]["yardimci"] = true
++					x.h["kazanc"], x.h["aktif"] = x.kazanc.String(), x.aktif
++				} else if x.h["yonetici"] != arg {
++					x.h["yardimci"] = true
 +				}
-+				liste = append(liste, h[i])
++				liste = append(liste, x.h)
 +			}
 +			y[ad] = liste
 +		}
@@ -13919,7 +14189,7 @@ index 0000000..02b03a5
 +}
 diff --git a/cmd/geth/tbweb/bahsis/bahsis.css b/cmd/geth/tbweb/bahsis/bahsis.css
 new file mode 100644
-index 0000000..04eee77
+index 0000000..e7874e8
 --- /dev/null
 +++ b/cmd/geth/tbweb/bahsis/bahsis.css
 @@ -0,0 +1,39 @@
@@ -13941,7 +14211,7 @@ index 0000000..04eee77
 +.kare{width:170px;margin:14px 0}.kare svg{display:block;width:100%;height:auto}.kod.uzun{margin:8px 0}
 +.sek{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 18px}.sek a{padding:11px 17px;border-radius:11px;font-weight:650;text-decoration:none;color:var(--yazi)}.sek [aria-current]{background:var(--komur);color:#fff}
 +.sy{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--cizgi);border-radius:18px;overflow:hidden;margin:0 0 20px}.sy div{background:#fff;padding:18px 20px}.sy dt{color:var(--soluk);font-size:15px}.sy dd{margin:3px 0 0;font-size:24px;font-weight:750;overflow-wrap:anywhere}.sy small{font-size:15px;color:var(--soluk);font-weight:500}
-+.ls{list-style:none;margin:0;padding:0}.ls li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px 20px;align-items:center;padding:14px 0;border-top:1px solid var(--cizgi)}.ls li:first-child{border:0}.ls small{display:block;color:var(--soluk);overflow-wrap:anywhere}.ls b{font-weight:650}
++.ls{list-style:none;margin:0;padding:0}.ls li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px 20px;align-items:center;padding:14px 0;border-top:1px solid var(--cizgi)}.ls li:first-child{border:0}.ls .et{justify-self:start}.ls small{display:block;color:var(--soluk);overflow-wrap:anywhere}.ls b{font-weight:650}
 +.ara{margin:0 0 6px}.kucukdg{border:1.5px solid #a9b1bd;background:#fff;border-radius:9px;min-height:42px;padding:0 14px;font-weight:600;font-size:15px;cursor:pointer}a.kucukdg{display:inline-grid;place-items:center;text-decoration:none;color:inherit}.kucukdg:hover{border-color:var(--komur)}
 +.sutun{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:20px;align-items:start}.sutun .kt{margin:0 0 18px}
 +.pay{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;align-items:baseline;margin-top:12px}.pay b{font-size:28px;font-weight:750}
@@ -13964,7 +14234,7 @@ index 0000000..04eee77
 +.denemeN{max-width:1132px;margin:18px auto 0;display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;justify-content:space-between}.denemeN .dizi{margin:0!important}.birim a{background:#e4e9f0}.birim [aria-current]{background:var(--komur)}@media(max-width:1170px){.denemeN{margin-inline:18px}}
 diff --git a/cmd/geth/tbweb/bahsis/bahsis.js b/cmd/geth/tbweb/bahsis/bahsis.js
 new file mode 100644
-index 0000000..d7930d6
+index 0000000..5857a5a
 --- /dev/null
 +++ b/cmd/geth/tbweb/bahsis/bahsis.js
 @@ -0,0 +1,422 @@
@@ -14193,7 +14463,7 @@ index 0000000..d7930d6
 +  if (!TEMEL) return giris();
 +  if (!hesap) return bagliDegil('onH', 'onA', '/#/onay');
 +  const v = await al('havuzlar?hepsi=1');
-+  return `<div class="genis"><h1>${T('onH')}</h1><p class="alt">${T('onA')}</p>${hesap === AG.dogrulayan ? '' : `<p class="uyari">${T('onYok', AG.dogrulayan)}</p>`}<section class="kt"><ul class="ls">${v.liste.map(h => `<li><span><b>${esc(h.ad)}</b><small>${esc([h.yer, t('no') + ' ' + h.id, t('kisiK', sy(h.personel)), miktar(h.toplam) + ' ' + AG.birim].filter(Boolean).join(' · '))}</small><small class="kod" dir="ltr">${esc(h.yonetici)}</small></span><span></span><button class="kucukdg${h.onayli ? '' : ' dolu'}" data-is="onay" data-id="${h.id}" data-y="${esc(h.yonetici)}" data-e="${h.onayli ? 0 : 1}">${T(h.onayli ? 'onK' : 'onB')}</button></li>`).join('') || `<li>${T('harY')}</li>`}</ul></section></div>`;
++  return `<div class="genis"><h1>${T('onH')}</h1><p class="alt">${T('onA')}${ESLI ? ' ' + T('onO', OTE.ad) : ''}</p>${hesap === AG.dogrulayan ? '' : `<p class="uyari">${T('onYok', AG.dogrulayan)}</p>`}<section class="kt"><ul class="ls">${v.liste.map(h => `<li><span><b>${esc(h.ad)}</b><small>${esc([h.yer, t('no') + ' ' + h.id, t('kisiK', sy(h.personel)), miktar(h.toplam) + ' ' + AG.birim].filter(Boolean).join(' · '))}</small><small class="kod" dir="ltr">${esc(h.yonetici)}</small></span><span></span>${h.onayTipx && !h.onayKendi ? `<span class="et">${T('onT', OTE.ad)}</span>` : `<button class="kucukdg${h.onayKendi ? '' : ' dolu'}" data-is="onay" data-id="${h.id}" data-y="${esc(h.yonetici)}" data-e="${h.onayKendi ? 0 : 1}">${T(h.onayKendi ? 'onK' : 'onB')}</button>`}</li>`).join('') || `<li>${T('harY')}</li>`}</ul></section></div>`;
 +}
 +let bekleyenKisi = null;
 +async function ekle(a, s) { // personelin gonderdigi baglanti
@@ -14426,10 +14696,10 @@ index 0000000..93dac8f
 +</html>
 diff --git a/cmd/geth/tbweb/bahsis/metin.js b/cmd/geth/tbweb/bahsis/metin.js
 new file mode 100644
-index 0000000..7894d2d
+index 0000000..51c490d
 --- /dev/null
 +++ b/cmd/geth/tbweb/bahsis/metin.js
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,192 @@
 +'use strict';
 +// Sira: Turkce, Ingilizce, Almanca, Ispanyolca, Fransizca, Rusca, Arapca, Cince, Portekizce, Japonca, Korece. Ortak metinler ../diller.js dosyasindadir.
 +Object.assign(METIN, {
@@ -14616,6 +14886,8 @@ index 0000000..7894d2d
 +  kurT: ['Kuruldu', 'Set up'],
 +  onH: ['İşletmeleri onayla', 'Verify businesses'],
 +  onA: ['Onay, işletmenin gerçek olduğunu gösterir. Havuzdaki paraya erişim vermez.', 'The mark shows that a business is real. It gives no access to the money.'],
++  onO: ['{x} havuzu onaylı işletme burada kendiliğinden onaylı görünür.', 'A business with a verified {x} pool is marked here automatically.'],
++  onT: ['{x} havuzundan onaylı', 'Verified through its {x} pool'],
 +  onYok: ['Onaylama yalnızca şu cüzdanla yapılır: {x}', 'Only this wallet can verify: {x}'],
 +  onB: ['Onayla', 'Verify'],
 +  onK: ['Onayı kaldır', 'Remove mark']
@@ -72267,7 +72539,7 @@ index 0000000..73ba04f
 \ No newline at end of file
 diff --git a/cmd/geth/tbweb/yonetim/ceviri.js b/cmd/geth/tbweb/yonetim/ceviri.js
 new file mode 100644
-index 0000000..7b8e821
+index 0000000..cb71069
 --- /dev/null
 +++ b/cmd/geth/tbweb/yonetim/ceviri.js
 @@ -0,0 +1,336 @@
@@ -72463,7 +72735,7 @@ index 0000000..7b8e821
 +  'Logo 32-4096 piksel arasında bir PNG olmalı.': ['The logo must be a PNG between 32 and 4096 pixels.', 'Das Logo muss ein PNG mit 32 bis 4096 Pixeln sein.', 'El logo debe ser un PNG de entre 32 y 4096 píxeles.', 'Le logo doit être un PNG de 32 à 4096 pixels.', 'Логотип должен быть PNG размером от 32 до 4096 пикселей.', 'يجب أن يكون الشعار PNG بحجم بين 32 و4096 بكسل.', '徽标必须是 32-4096 像素的 PNG。', 'O logotipo deve ser um PNG entre 32 e 4096 pixels.', 'ロゴは32～4096ピクセルのPNGにしてください。', '로고는 32~4096픽셀 크기의 PNG여야 합니다.'],
 +  'PNG dosyası bozuk.': ['The PNG file is damaged.', 'Die PNG-Datei ist beschädigt.', 'El archivo PNG está dañado.', 'Le fichier PNG est endommagé.', 'Файл PNG повреждён.', 'ملف PNG تالف.', 'PNG 文件已损坏。', 'O arquivo PNG está danificado.', 'PNGファイルが壊れています。', 'PNG 파일이 손상되었습니다.'],
 +  'Bahşiş havuzları': ['Tip pools', 'Trinkgeldtöpfe', 'Fondos de propinas', 'Cagnottes', 'Фонды чаевых', 'صناديق الإكراميات', '小费资金池', 'Fundos de gorjetas', 'チッププール', '팁 풀'],
-+  'Havuzu işletme kendisi açar. İşletmeyi arayıp doğruladıktan sonra onayla. Onaylı havuz sitede “Onaylı işletme” olarak görünür ve otomatik dağıtıma girer.': ['Businesses open their own pools. Verify a pool after you have called and confirmed the business. A verified pool is shown as “Verified business” and is included in automatic payouts.', 'Betriebe eröffnen ihre Töpfe selbst. Bestätige einen Topf erst, wenn du den Betrieb angerufen und geprüft hast. Er erscheint dann als „Geprüfter Betrieb“ und nimmt an automatischen Auszahlungen teil.', 'Cada negocio abre su propio fondo. Verifícalo después de llamar y comprobar el negocio. Aparecerá como «Negocio verificado» y entrará en los pagos automáticos.', 'Chaque établissement ouvre sa cagnotte. Validez-la après avoir appelé et vérifié l’établissement. Elle apparaît alors comme « Établissement vérifié » et entre dans les versements automatiques.', 'Заведения сами открывают фонды. Подтверждайте фонд, только позвонив и проверив заведение. Он будет показан как «Проверенное заведение» и попадёт в автоматические выплаты.', 'تفتح كل منشأة صندوقها بنفسها. اعتمد الصندوق بعد الاتصال بالمنشأة والتحقق منها. يظهر عندها كـ«منشأة معتمدة» ويدخل في الصرف التلقائي.', '资金池由商家自行开设。请在致电核实商家后再认证。认证后显示为“已认证商家”，并纳入自动发放。', 'As empresas abrem os próprios fundos. Verifique um fundo depois de ligar para a empresa e confirmar. O fundo verificado aparece como “Empresa verificada” e entra nos pagamentos automáticos.', 'プールはお店が自分で開きます。電話などでお店を確認してから、プールを確認済みにしてください。確認済みのプールは「確認済みのお店」と表示され、自動支払いの対象になります。', '풀은 사업장이 직접 엽니다. 사업장에 연락해 확인한 뒤 풀을 확인 처리하세요. 확인된 풀은 ‘확인된 사업장’으로 표시되고 자동 지급에 포함됩니다.'],
++  'Havuzu işletme kendisi açar. İşletmeyi arayıp doğruladıktan sonra onayla. Onaylı havuz sitede “Onaylı işletme” olarak görünür ve otomatik dağıtıma girer. Aynı işletmenin USDT havuzu da onaylı görünür.': ['Businesses open their own pools. Verify a pool after you have called and confirmed the business. A verified pool is shown as “Verified business” and is included in automatic payouts. Its USDT pool is then shown as verified too.', 'Betriebe eröffnen ihre Töpfe selbst. Bestätige einen Topf erst, wenn du den Betrieb angerufen und geprüft hast. Er erscheint dann als „Geprüfter Betrieb“ und nimmt an automatischen Auszahlungen teil. Sein USDT-Topf gilt dann ebenfalls als geprüft.', 'Cada negocio abre su propio fondo. Verifícalo después de llamar y comprobar el negocio. Aparecerá como «Negocio verificado» y entrará en los pagos automáticos. Su fondo en USDT también aparecerá como verificado.', 'Chaque établissement ouvre sa cagnotte. Validez-la après avoir appelé et vérifié l’établissement. Elle apparaît alors comme « Établissement vérifié » et entre dans les versements automatiques. Sa cagnotte en USDT apparaît alors aussi comme vérifiée.', 'Заведения сами открывают фонды. Подтверждайте фонд, только позвонив и проверив заведение. Он будет показан как «Проверенное заведение» и попадёт в автоматические выплаты. Его фонд в USDT тоже будет показан как проверенный.', 'تفتح كل منشأة صندوقها بنفسها. اعتمد الصندوق بعد الاتصال بالمنشأة والتحقق منها. يظهر عندها كـ«منشأة معتمدة» ويدخل في الصرف التلقائي. ويظهر صندوقها بعملة USDT معتمدًا أيضًا.', '资金池由商家自行开设。请在致电核实商家后再认证。认证后显示为“已认证商家”，并纳入自动发放。该商家的 USDT 资金池也会显示为已认证。', 'As empresas abrem os próprios fundos. Verifique um fundo depois de ligar para a empresa e confirmar. O fundo verificado aparece como “Empresa verificada” e entra nos pagamentos automáticos. O fundo em USDT da mesma empresa também aparece como verificado.', 'プールはお店が自分で開きます。電話などでお店を確認してから、プールを確認済みにしてください。確認済みのプールは「確認済みのお店」と表示され、自動支払いの対象になります。同じお店のUSDTプールも確認済みと表示されます。', '풀은 사업장이 직접 엽니다. 사업장에 연락해 확인한 뒤 풀을 확인 처리하세요. 확인된 풀은 ‘확인된 사업장’으로 표시되고 자동 지급에 포함됩니다. 같은 사업장의 USDT 풀도 확인된 것으로 표시됩니다.'],
 +  'Otomatik dağıtım': ['Automatic payouts', 'Automatische Auszahlung', 'Pagos automáticos', 'Versements automatiques', 'Автоматические выплаты', 'الصرف التلقائي', '自动发放', 'Pagamentos automáticos', '自動支払い', '자동 지급'],
 +  'Bu program, 15 günü dolan onaylı havuzların dağıtımını kendisi başlatır. İşlem ücreti için aşağıdaki küçük cüzdana biraz TIPX gönder. Bahşişlere ne bu cüzdan ne de sen dokunabilirsin.': ['This program starts the payout of verified pools when their 15 days are up. Send a little TIPX to the small wallet below for transaction fees. Neither this wallet nor you can touch the tips.', 'Dieses Programm startet die Auszahlung geprüfter Töpfe, wenn die 15 Tage um sind. Sende für Gebühren etwas TIPX an die kleine Wallet unten. Weder diese Wallet noch du kommen an das Trinkgeld.', 'Este programa inicia el pago de los fondos verificados al cumplirse 15 días. Envía algo de TIPX a la pequeña billetera de abajo para las comisiones. Ni esa billetera ni tú podéis tocar las propinas.', 'Ce programme lance le versement des cagnottes vérifiées au bout de 15 jours. Envoyez un peu de TIPX au petit portefeuille ci-dessous pour les frais. Ni lui ni vous ne pouvez toucher aux pourboires.', 'Программа сама начинает выплату проверенных фондов по истечении 15 дней. Отправьте немного TIPX на маленький кошелёк ниже для комиссий. Ни он, ни вы не можете трогать чаевые.', 'يبدأ هذا البرنامج صرف الصناديق المعتمدة عند اكتمال 15 يومًا. أرسل قليلًا من TIPX إلى المحفظة الصغيرة أدناه للرسوم. لا يمكنك أنت ولا هذه المحفظة المساس بالإكراميات.', '满 15 天后，本程序会自动启动已认证资金池的发放。请向下方小钱包转入少量 TIPX 作为手续费。该钱包和你都无法动用小费。', 'Este programa inicia o pagamento dos fundos verificados quando completam 15 dias. Envie um pouco de TIPX para a pequena carteira abaixo, para as taxas. Nem essa carteira nem você podem mexer nas gorjetas.', 'このプログラムは、確認済みプールの15日が過ぎると支払いを開始します。取引手数料として、下の小さなウォレットに少量のTIPXを送ってください。このウォレットもあなたも、チップには触れられません。', '이 프로그램은 확인된 풀의 15일이 지나면 지급을 시작합니다. 거래 수수료용으로 아래의 작은 지갑에 TIPX를 조금 보내세요. 이 지갑도 당신도 팁을 건드릴 수 없습니다.'],
 +  'Dağıtım cüzdanı': ['Payout wallet', 'Wallet für Auszahlungen', 'Billetera de pagos', 'Portefeuille de versement', 'Кошелёк для выплат', 'محفظة الصرف', '发放钱包', 'Carteira de pagamentos', '支払い用ウォレット', '지급용 지갑'],
@@ -72609,7 +72881,7 @@ index 0000000..7b8e821
 +};
 diff --git a/cmd/geth/tbweb/yonetim/index.html b/cmd/geth/tbweb/yonetim/index.html
 new file mode 100644
-index 0000000..8743db1
+index 0000000..ee6efe7
 --- /dev/null
 +++ b/cmd/geth/tbweb/yonetim/index.html
 @@ -0,0 +1,177 @@
@@ -72716,7 +72988,7 @@ index 0000000..8743db1
 +
 +  <section id="s-isletme" class="bolum" hidden>
 +   <h1>İşletmeler</h1>
-+   <div class="kutu"><header><h2>Bahşiş havuzları</h2><b id="hSay"></b></header><div class="ic"><p>Havuzu işletme kendisi açar. İşletmeyi arayıp doğruladıktan sonra onayla. Onaylı havuz sitede “Onaylı işletme” olarak görünür ve otomatik dağıtıma girer.</p></div><div id="hListe"></div></div>
++   <div class="kutu"><header><h2>Bahşiş havuzları</h2><b id="hSay"></b></header><div class="ic"><p>Havuzu işletme kendisi açar. İşletmeyi arayıp doğruladıktan sonra onayla. Onaylı havuz sitede “Onaylı işletme” olarak görünür ve otomatik dağıtıma girer. Aynı işletmenin USDT havuzu da onaylı görünür.</p></div><div id="hListe"></div></div>
 +   <div class="kutu"><header><h2>Otomatik dağıtım</h2><label class="anahtar"><input type="checkbox" id="dAcik"><span id="dAcikY"></span></label></header><div class="ic">
 +    <p>Bu program, 15 günü dolan onaylı havuzların dağıtımını kendisi başlatır. İşlem ücreti için aşağıdaki küçük cüzdana biraz TIPX gönder. Bahşişlere ne bu cüzdan ne de sen dokunabilirsin.</p>
 +    <label>Dağıtım cüzdanı</label><p class="kod uzun" id="dAdres"></p><p><span>Bakiye:</span> <b id="dBakiye"></b></p>
