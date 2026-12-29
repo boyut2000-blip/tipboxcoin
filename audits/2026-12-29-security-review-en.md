@@ -1,6 +1,6 @@
 # Security review of the TipBoxCoin contracts
 
-Version 1.0 · 29 December 2026
+Version 1.1 · 29 December 2026
 
 > **This is not an independent audit.** The project reviewed its own contracts with the help of AI. No outside firm has checked them yet.
 
@@ -15,16 +15,16 @@ Version 1.0 · 29 December 2026
 
 | Contract | Task | State |
 |---|---|---|
-| TipxBridge.sol | Bridge between TipBoxCoin and BNB Smart Chain | not installed yet |
+| TipxBridge.sol | Bridge between TipBoxCoin and BNB Smart Chain | live since 29 December 2026 |
 | TipPools.sol | Equal tip pools in USDT on BNB Smart Chain | not installed yet |
 | BahsisHavuzu.sol | Equal tip pools in TIPX | live |
 | TipBox.sol | Direct tips and gift links | live |
 | TokenFabrikasi.sol | Issues tokens and decides who may install contracts | live |
 | ReserveLock.sol | Keeps 20,000,000 TIPX locked for ten years | live |
 
-We read the code of the four live contracts from the network. Byte for byte, it equals the code that the published sources compile to.
+We read the code of all live contracts from the networks. Byte for byte, it equals the code that the published sources compile to.
 
-Live contracts cannot be changed. The two contracts that are not installed yet were corrected because of this review, and the corrected versions were reviewed again.
+Live contracts cannot be changed. TipxBridge.sol and TipPools.sol were corrected because of this review before installation, and the corrected versions were reviewed again.
 
 The report covers the contracts only. The programs around them, such as the two signers of the bridge, the website and the node software, are not part of it.
 
@@ -134,7 +134,7 @@ A pool can only divide TIPX that arrive with a transaction. Coins that the netwo
 ## What has not been checked
 
 - No independent firm has audited the contracts.
-- No real money has passed through the bridge or the USDT pools yet.
+- Only a small trial has passed through the bridge so far, and no real money through the USDT pools.
 - The TipBoxCoin network is young and has little computing power. Someone with more could rewrite recent blocks.
 - Tests and proofs can show mistakes, but they cannot show that there are none.
 
@@ -146,7 +146,7 @@ Please write to [info@tipboxcoin.net](mailto:info@tipboxcoin.net) if you find a 
 
 ## Files
 
-All sources are at [github.com/boyut2000-blip/tipboxcoin](../contracts). Compiler: Solidity 0.8.30, optimizer with 200 runs, EVM version Cancun. SHA-256 of the reviewed files:
+All sources are at [github.com/boyut2000-blip/tipboxcoin](../contracts). Compiler: Solidity 0.8.30, optimizer with 200 runs, EVM version Cancun. Addresses of the bridge: the vault on TipBoxCoin is [0x69D323…643BE1](https://tipboxcoin.net/explorer/#/adres/0x69d323bfdd481f8bef8b09a1f8014a9181643be1), the token on BNB Smart Chain is [0xf8eCc1…A24347](https://repo.sourcify.dev/56/0xf8eCc15156DFEf6119ddd5cf7409518537A24347). SHA-256 of the reviewed files:
 
 | File | SHA-256 |
 |---|---|

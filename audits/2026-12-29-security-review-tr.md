@@ -1,6 +1,6 @@
 # TipBoxCoin kontratlarının güvenlik incelemesi
 
-Sürüm 1.0 · 29 Aralık 2026
+Sürüm 1.1 · 29 Aralık 2026
 
 > **Bu, bağımsız bir denetim değildir.** Proje, kendi kontratlarını yapay zekâ yardımıyla inceledi. Henüz hiçbir dış firma kontrol etmedi.
 
@@ -15,16 +15,16 @@ Sürüm 1.0 · 29 Aralık 2026
 
 | Kontrat | Görevi | Durumu |
 |---|---|---|
-| TipxBridge.sol | TipBoxCoin ile BNB Smart Chain arasındaki köprü | henüz kurulmadı |
+| TipxBridge.sol | TipBoxCoin ile BNB Smart Chain arasındaki köprü | 29 Aralık 2026’dan beri çalışıyor |
 | TipPools.sol | BNB Smart Chain’de USDT ile eşit bahşiş havuzları | henüz kurulmadı |
 | BahsisHavuzu.sol | TIPX ile eşit bahşiş havuzları | çalışıyor |
 | TipBox.sol | Doğrudan bahşiş ve hediye bağlantıları | çalışıyor |
 | TokenFabrikasi.sol | Token basar ve kimin kontrat kurabileceğine karar verir | çalışıyor |
 | ReserveLock.sol | 20.000.000 TIPX’i on yıl kilitli tutar | çalışıyor |
 
-Çalışan dört kontratın kodunu ağdan okuduk. Kod, yayımlanan kaynakların derlenmiş hâliyle baytı baytına aynıdır.
+Çalışan bütün kontratların kodunu ağlardan okuduk. Kod, yayımlanan kaynakların derlenmiş hâliyle baytı baytına aynıdır.
 
-Çalışan kontratlar değiştirilemez. Henüz kurulmayan iki kontrat bu inceleme üzerine düzeltildi, düzeltilmiş hâlleri yeniden incelendi.
+Çalışan kontratlar değiştirilemez. TipxBridge.sol ve TipPools.sol kurulmadan önce bu inceleme üzerine düzeltildi, düzeltilmiş hâlleri yeniden incelendi.
 
 Rapor yalnızca kontratları kapsar. Çevrelerindeki programlar, yani köprünün iki imzacısı, web sitesi ve düğüm yazılımı, bu raporun parçası değildir.
 
@@ -134,7 +134,7 @@ Havuz yalnızca bir işlemle gelen TIPX’i bölebilir. Ağın işlemsiz yazdı�
 ## Neler kontrol edilmedi
 
 - Kontratları hiçbir bağımsız firma denetlemedi.
-- Köprüden ve USDT havuzlarından henüz gerçek para geçmedi.
+- Köprüden şimdiye kadar yalnızca küçük bir deneme geçti, USDT havuzlarından henüz gerçek para geçmedi.
 - TipBoxCoin ağı yenidir ve bilgi işlem gücü azdır. Daha çok gücü olan biri son blokları yeniden yazabilir.
 - Testler ve ispatlar hataları gösterebilir ama hiç hata olmadığını gösteremez.
 
@@ -146,7 +146,7 @@ Bir hata bulursan lütfen [info@tipboxcoin.net](mailto:info@tipboxcoin.net) adre
 
 ## Dosyalar
 
-Bütün kaynaklar [github.com/boyut2000-blip/tipboxcoin](../contracts) adresindedir. Derleyici: Solidity 0.8.30, 200 çalıştırmaya göre iyileştirme, EVM sürümü Cancun. İncelenen dosyaların SHA-256 özetleri:
+Bütün kaynaklar [github.com/boyut2000-blip/tipboxcoin](../contracts) adresindedir. Derleyici: Solidity 0.8.30, 200 çalıştırmaya göre iyileştirme, EVM sürümü Cancun. Köprünün adresleri: TipBoxCoin’deki kasa [0x69D323…643BE1](https://tipboxcoin.net/explorer/#/adres/0x69d323bfdd481f8bef8b09a1f8014a9181643be1), BNB Smart Chain’deki token [0xf8eCc1…A24347](https://repo.sourcify.dev/56/0xf8eCc15156DFEf6119ddd5cf7409518537A24347). İncelenen dosyaların SHA-256 özetleri:
 
 | Dosya | SHA-256 |
 |---|---|
