@@ -16,7 +16,7 @@ Version 1.1 · 29 December 2026
 | Contract | Task | State |
 |---|---|---|
 | TipxBridge.sol | Bridge between TipBoxCoin and BNB Smart Chain | live since 29 December 2026 |
-| TipPools.sol | Equal tip pools in USDT on BNB Smart Chain | not installed yet |
+| TipPools.sol | Equal tip pools in USDT on BNB Smart Chain | live since 29 December 2026 |
 | BahsisHavuzu.sol | Equal tip pools in TIPX | live |
 | TipBox.sol | Direct tips and gift links | live |
 | TokenFabrikasi.sol | Issues tokens and decides who may install contracts | live |

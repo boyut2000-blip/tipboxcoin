@@ -16,7 +16,7 @@ Sürüm 1.1 · 29 Aralık 2026
 | Kontrat | Görevi | Durumu |
 |---|---|---|
 | TipxBridge.sol | TipBoxCoin ile BNB Smart Chain arasındaki köprü | 29 Aralık 2026’dan beri çalışıyor |
-| TipPools.sol | BNB Smart Chain’de USDT ile eşit bahşiş havuzları | henüz kurulmadı |
+| TipPools.sol | BNB Smart Chain’de USDT ile eşit bahşiş havuzları | 29 Aralık 2026’dan beri çalışıyor |
 | BahsisHavuzu.sol | TIPX ile eşit bahşiş havuzları | çalışıyor |
 | TipBox.sol | Doğrudan bahşiş ve hediye bağlantıları | çalışıyor |
 | TokenFabrikasi.sol | Token basar ve kimin kontrat kurabileceğine karar verir | çalışıyor |

@@ -64,7 +64,7 @@ The contracts are in [`contracts/`](contracts). None of them has an upgrade func
 | `TipBox.sol` | TipBoxCoin, first block | Direct tips and gift links |
 | `TokenFabrikasi.sol` | TipBoxCoin, first block | Tokens of businesses |
 | `ReserveLock.sol` | TipBoxCoin | Holds the project reserve |
-| `TipPools.sol` | BNB Smart Chain | Tip pools in USDT. Not deployed yet; status at [tipboxcoin.net/usdt](https://tipboxcoin.net/usdt/) |
+| `TipPools.sol` | BNB Smart Chain | Tip pools in USDT, installed on 29 December 2026: [`0xDdB15bcDD55B63259EB6630bEb3bd4dcc2D51d09`](https://bscscan.com/address/0xDdB15bcDD55B63259EB6630bEb3bd4dcc2D51d09). Page: [tipboxcoin.net/usdt](https://tipboxcoin.net/usdt/) |
 | `TipxBridge.sol` | Both | The TIPX bridge, installed on 29 December 2026. Vault on TipBoxCoin: `0x69D323BfDd481F8bEF8b09a1f8014A9181643BE1`. TIPX token on BNB Smart Chain: [`0xf8eCc15156DFEf6119ddd5cf7409518537A24347`](https://bscscan.com/token/0xf8eCc15156DFEf6119ddd5cf7409518537A24347). Page: [tipboxcoin.net/bridge](https://tipboxcoin.net/bridge/) |
 
 All contracts were compiled with Solidity 0.8.30 (optimizer 200, Cancun) and OpenZeppelin Contracts 5.6.1. The compiler inputs for checking the contracts on an explorer are in [`contracts/verify/`](contracts/verify). The bridge depends on two signers run by the project and starts with small daily limits.
