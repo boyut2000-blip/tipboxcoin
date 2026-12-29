@@ -10,14 +10,20 @@ import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/Messa
 ///         order for every transfer that starts there. The signers watch both networks and sign a transfer once it is
 ///         final. Anyone can then complete it at the other end with these signatures.
 ///  - A transfer needs the signatures of `threshold` signers and can be completed only once.
-///  - No more than `dailyLimit` can arrive per day (UTC), whatever the signers sign.
-///  - The owner and every signer can stop the bridge at once. Only the owner can start it again.
-///  - Lower limits apply at once. Higher limits and new signers apply only after two days, and everyone can see them coming.
+///  - No more than `dailyLimit` can arrive per day (UTC), whatever the signers sign. The same limit holds for what can start
+///    here per day, so that transfers do not pile up at the other end. Both ends should have the same limits.
+///  - The owner and every signer can stop the bridge at once. A signer's stop ends by itself after three days, unless that
+///    signer renews it.
+///  - Lower limits apply at once. Higher limits, new signers and a new owner have to be announced two days before.
 ///  - No function takes locked TIPX out, or creates tokens, in any other way.
-///  - So whoever uses the bridge relies on its owner and signers: enough signers together could sign a transfer that never
-///    started, and the owner chooses the signers. The daily limit bounds what could be lost in a day.
+///  - So whoever uses the bridge relies on its owner and signers. Enough signers together could sign a transfer that never
+///    started; the daily limit bounds what could be lost that way in a day. The owner chooses the signers and the limits, and
+///    could stop the bridge while a change is on its way, so the owner's key alone could take everything after two days.
 abstract contract BridgeEnd {
-    uint256 public constant DELAY = 2 days;
+    uint256 public constant DELAY = 2 days; // between the announcement of a change and the change
+    uint256 public constant WINDOW = 7 days; // how long it can then be made before it has to be announced again
+    uint256 public constant SIGNER_STOP = 3 days; // how long a stop by a signer lasts
+    uint256 public constant LEAST = 1 ether; // no transfer is smaller, so nobody can use up order numbers for nothing
     uint256 public constant MAX_SIGNERS = 10;
     bytes32 private constant COMPLETE = keccak256("TipBoxCoin bridge: complete transfer");
 
@@ -32,18 +38,24 @@ abstract contract BridgeEnd {
     struct Settings {
         address[] signers; // in ascending order
         uint256 threshold;
-        uint256 minTransfer;
+        uint256 minTransfer; // for transfers that start here
         uint256 maxTransfer; // for transfers that start here
-        uint256 dailyLimit; // for transfers that arrive here
+        uint256 dailyLimit; // for all that start here in a day, and for all that arrive here in a day
+    }
+
+    struct Daily {
+        uint256 day;
+        uint256 amount;
     }
 
     address public immutable otherEnd; // the contract at the other end
     address public owner;
     address public nextOwner;
-    bool public paused;
+    uint64 public ownerFrom; // when the next owner may take over
     uint64 public pendingFrom; // when the pending settings may take effect; 0: nothing is pending
-    uint256 public day;
-    uint256 public arrivedToday;
+    uint256 public pausedUntil;
+    Daily private _started;
+    Daily private _arrived;
     Settings private _settings;
     Settings private _pending;
     Order[] private _orders;
@@ -52,12 +64,12 @@ abstract contract BridgeEnd {
 
     event Started(uint256 indexed number, address indexed from, address indexed to, uint256 amount);
     event Completed(uint256 indexed number, address indexed to, uint256 amount);
-    event Paused(address indexed by);
+    event Paused(address indexed by, uint256 until);
     event Unpaused();
     event SettingsProposed(Settings settings, uint256 from);
     event SettingsCancelled();
     event SettingsChanged(Settings settings);
-    event OwnerOffered(address indexed next);
+    event OwnerOffered(address indexed next, uint256 from);
     event OwnerChanged(address indexed owner);
 
     error NotAllowed();
@@ -69,6 +81,7 @@ abstract contract BridgeEnd {
     error AlreadyCompleted();
     error DailyLimitReached();
     error TooEarly();
+    error TooLate();
     error TransferFailed();
 
     modifier onlyOwner() {
@@ -90,10 +103,11 @@ abstract contract BridgeEnd {
 
     /// Records a transfer that starts here. The caller has already taken the money.
     function _start(address to, uint256 amount) internal {
-        if (paused) revert IsPaused();
+        if (paused()) revert IsPaused();
         // neither end can receive a transfer, and nobody holds the address of this end on the other network
         if (to == address(0) || to == address(this) || to == otherEnd) revert BadAddress();
         if (amount < _settings.minTransfer || amount > _settings.maxTransfer) revert BadAmount();
+        _count(_started, amount);
         uint256 number = _orders.length;
         _orders.push(Order(msg.sender, uint64(block.number), to, uint64(block.timestamp), amount));
         _sentBy[msg.sender].push(number);
@@ -102,8 +116,9 @@ abstract contract BridgeEnd {
 
     /// Checks a transfer that started at the other end and marks it as completed. The caller then pays it out.
     function _complete(uint256 number, address to, uint256 amount, bytes[] calldata signatures) internal {
-        if (paused) revert IsPaused();
+        if (paused()) revert IsPaused();
         if (completed[number]) revert AlreadyCompleted();
+        if (amount < LEAST) revert BadAmount();
         bytes32 message = MessageHashUtils.toEthSignedMessageHash(digest(number, to, amount));
         address last;
         uint256 valid;
@@ -115,11 +130,16 @@ abstract contract BridgeEnd {
         }
         if (valid < _settings.threshold) revert BadSignatures();
         completed[number] = true;
-        uint256 today = block.timestamp / 1 days;
-        if (today != day) (day, arrivedToday) = (today, 0);
-        arrivedToday += amount;
-        if (arrivedToday > _settings.dailyLimit) revert DailyLimitReached();
+        _count(_arrived, amount);
         emit Completed(number, to, amount);
+    }
+
+    /// Counts `amount` towards the limit of today.
+    function _count(Daily storage d, uint256 amount) private {
+        uint256 today = block.timestamp / 1 days;
+        if (d.day != today) (d.day, d.amount) = (today, 0);
+        d.amount += amount;
+        if (d.amount > _settings.dailyLimit) revert DailyLimitReached();
     }
 
     /// What the signers sign, as a personal message. It is valid only for this contract on this network.
@@ -129,20 +149,27 @@ abstract contract BridgeEnd {
 
     // -------------------------------- control --------------------------------
 
+    /// The owner stops the bridge until `unpause`, a signer for three days.
     function pause() external {
-        if (msg.sender != owner && !isSigner(msg.sender)) revert NotAllowed();
-        paused = true;
-        emit Paused(msg.sender);
+        uint256 until = type(uint256).max;
+        if (msg.sender != owner) {
+            if (!isSigner(msg.sender)) revert NotAllowed();
+            until = block.timestamp + SIGNER_STOP;
+        }
+        if (until > pausedUntil) pausedUntil = until; // a signer cannot shorten a stop by the owner
+        emit Paused(msg.sender, pausedUntil);
     }
 
     function unpause() external onlyOwner {
-        paused = false;
+        pausedUntil = 0;
         emit Unpaused();
     }
 
-    /// Only downwards, and at once.
+    /// Only downwards, and at once. A transfer that has already started and is larger than the new daily limit of the other
+    /// end waits until that limit is raised again.
     function lowerLimits(uint256 maxTransfer, uint256 dailyLimit) external onlyOwner {
         if (maxTransfer > _settings.maxTransfer || dailyLimit > _settings.dailyLimit) revert BadSettings();
+        if (maxTransfer > dailyLimit) revert BadSettings();
         (_settings.maxTransfer, _settings.dailyLimit) = (maxTransfer, dailyLimit);
         emit SettingsChanged(_settings);
     }
@@ -161,7 +188,7 @@ abstract contract BridgeEnd {
     }
 
     function applySettings() external onlyOwner {
-        if (pendingFrom == 0 || block.timestamp < pendingFrom) revert TooEarly();
+        _ripe(pendingFrom);
         _settings = _pending;
         delete _pending;
         pendingFrom = 0;
@@ -172,7 +199,7 @@ abstract contract BridgeEnd {
         uint256 n = s.signers.length;
         // more than half of the signers, so two groups can never act against each other
         if (n == 0 || n > MAX_SIGNERS || s.threshold > n || s.threshold * 2 <= n) revert BadSettings();
-        if (s.minTransfer == 0 || s.minTransfer > s.maxTransfer) revert BadSettings();
+        if (s.minTransfer < LEAST || s.minTransfer > s.maxTransfer || s.maxTransfer > s.dailyLimit) revert BadSettings();
         address last;
         for (uint256 i; i < n; i++) {
             if (s.signers[i] <= last) revert BadSettings();
@@ -180,14 +207,23 @@ abstract contract BridgeEnd {
         }
     }
 
-    /// The new owner has to accept, so a mistyped address can never take over.
+    /// A change that was announced can be made after two days, and then for a week.
+    function _ripe(uint256 from) private view {
+        if (from == 0 || block.timestamp < from) revert TooEarly();
+        if (block.timestamp > from + WINDOW) revert TooLate();
+    }
+
+    /// The new owner has to accept, so a mistyped address can never take over. The two days give an owner whose key was
+    /// stolen time to take the offer back: a new offer replaces the old one, and address(0) is no offer.
     function offerOwner(address next) external onlyOwner {
         nextOwner = next;
-        emit OwnerOffered(next);
+        ownerFrom = uint64(block.timestamp + DELAY);
+        emit OwnerOffered(next, ownerFrom);
     }
 
     function acceptOwner() external {
         if (msg.sender != nextOwner || msg.sender == address(0)) revert NotAllowed();
+        _ripe(ownerFrom);
         (owner, nextOwner) = (msg.sender, address(0));
         emit OwnerChanged(msg.sender);
     }
@@ -204,10 +240,24 @@ abstract contract BridgeEnd {
         return (_settings, _pending);
     }
 
-    /// How much can still arrive today.
-    function leftToday() external view returns (uint256) {
-        uint256 used = block.timestamp / 1 days == day ? arrivedToday : 0;
+    function paused() public view returns (bool) {
+        return block.timestamp < pausedUntil;
+    }
+
+    /// How much can still start here today, and how much can still arrive.
+    function leftToday() external view returns (uint256 start, uint256 arrive) {
+        return (_left(_started), _left(_arrived));
+    }
+
+    function _left(Daily storage d) private view returns (uint256) {
+        uint256 used = block.timestamp / 1 days == d.day ? d.amount : 0;
         return used >= _settings.dailyLimit ? 0 : _settings.dailyLimit - used;
+    }
+
+    /// From when an announced change can be made: new settings, and a new owner. 0: none is announced.
+    function announced() external view returns (uint256 newSettings, uint256 newOwner) {
+        if (block.timestamp <= pendingFrom + WINDOW) newSettings = pendingFrom;
+        if (nextOwner != address(0) && block.timestamp <= ownerFrom + WINDOW) newOwner = ownerFrom;
     }
 
     /// Number of orders recorded here.

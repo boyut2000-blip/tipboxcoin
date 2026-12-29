@@ -26,7 +26,9 @@ contract PoolVault {
 ///  - There are no roles and no percentages, and nobody can set one.
 ///  - Someone who joins does not share in earlier tips. Someone who leaves keeps what they earned.
 ///  - Shares become payable every 15 days. Anyone can start a payout that is due, so a manager cannot delay it.
-///  - A manager adds and removes staff. No function lets a manager, or us, take money out of a pool.
+///  - A manager, or an assistant whom the manager appoints, adds and removes staff and so decides who shares in the tips to
+///    come. Everyone can see the list and every change. No function lets them, or us, take money out of a pool or change how
+///    a past tip was shared.
 ///  - A different token sent here by mistake is not lost: it can be shared too, see shareOther.
 contract TipPools {
     uint256 public constant PERIOD = 15 days;
@@ -81,6 +83,7 @@ contract TipPools {
     }
 
     address public verifier;
+    address public nextVerifier;
     uint256 public count;
     mapping(bytes32 => uint256) public opened; // how many pools one person has opened under the same name and place
     mapping(uint256 id => Pool) private _pool;
@@ -105,6 +108,7 @@ contract TipPools {
     event AssistantChanged(uint256 indexed id, address indexed who, bool allowed);
     event ManagerOffered(uint256 indexed id, address indexed next);
     event ManagerChanged(uint256 indexed id, address indexed manager);
+    event VerifierOffered(address indexed next);
     event VerifierChanged(address indexed verifier);
 
     error NotAllowed();
@@ -267,11 +271,13 @@ contract TipPools {
         _runs[who].push(id);
     }
 
-    /// The verifier can mark a business as checked, and nothing else.
-    function setVerified(uint256 id, bool verified) external {
+    /// The verifier can mark a business as checked, and nothing else. `manager` is who was checked, so the mark cannot land
+    /// on somebody who took the pool over in the meantime.
+    function setVerified(uint256 id, address manager, bool verified) external {
         if (msg.sender != verifier) revert NotAllowed();
         Pool storage p = _pool[id];
         if (p.manager == address(0)) revert NoSuchPool();
+        if (p.manager != manager) revert BadAddress();
         p.verified = verified;
         if (verified && !p.checked) {
             p.checked = true;
@@ -280,10 +286,17 @@ contract TipPools {
         emit StatusChanged(id, verified, p.closed);
     }
 
-    function setVerifier(address next) external {
+    /// The new verifier has to accept, like a new manager.
+    function offerVerifier(address next) external {
         if (msg.sender != verifier) revert NotAllowed();
-        verifier = next;
-        emit VerifierChanged(next);
+        nextVerifier = next;
+        emit VerifierOffered(next);
+    }
+
+    function acceptVerifier() external {
+        if (msg.sender != nextVerifier || msg.sender == address(0)) revert NotAllowed();
+        (verifier, nextVerifier) = (msg.sender, address(0));
+        emit VerifierChanged(msg.sender);
     }
 
     // --------------------------------- tips ---------------------------------
@@ -336,6 +349,7 @@ contract TipPools {
     /// A guest may send a different token to the pool's address by mistake. Anyone can have it shared at once, equally
     /// among everyone who has been on the list for at least 15 days. So nobody can put their own wallets on the list
     /// just for this. A new pool should get its whole team in one call, because whoever is added first counts first.
+    /// If one of them cannot receive this token, that share stays here, and the next call shares it among everyone again.
     /// Works for teams of up to a few hundred people. The pool's own token can never leave this way.
     function shareOther(uint256 id, IERC20 other) external once {
         Pool storage p = _pool[id];
@@ -348,10 +362,14 @@ contract TipPools {
         uint256 before = p.token.balanceOf(p.vault);
         uint256 share = other.balanceOf(p.vault) / people;
         if (share == 0) revert TooSmall();
+        people = 0;
         for (uint256 i; i < n; i++) {
             address a = list[i];
-            if (_settled(id, a) && !PoolVault(p.vault).send(other, a, share)) revert TransferFailed();
+            if (!_settled(id, a)) continue;
+            if (PoolVault(p.vault).send(other, a, share)) people++;
+            else if (gasleft() < 100_000) revert LowGas(); // nobody can make a payment fail by sending too little gas
         }
+        if (people == 0) revert TransferFailed();
         if (p.token.balanceOf(p.vault) < before) revert TransferFailed(); // `other` was the same money under a second address
         emit OtherTokenShared(id, address(other), share, people);
     }

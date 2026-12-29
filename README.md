@@ -3,7 +3,7 @@
 <h1 align="center">TipBoxCoin (TIPX)</h1>
 <p align="center"><b>One tip. The whole team.</b><br><a href="https://tipboxcoin.net">tipboxcoin.net</a> · <a href="https://tipboxcoin.net/whitepaper/">Whitepaper</a> · <a href="https://tipboxcoin.net/tokenomics/">Tokenomics</a> · <a href="https://tipboxcoin.net/explorer/">Explorer</a></p>
 
-TipBoxCoin is a public proof-of-work blockchain built for tips. A guest scans a QR code and leaves a tip in TIPX. A contract on the network credits it in equal parts to everyone working at the business at that moment, from the waiter to the gardener, and pays it to their own wallets every 15 days. A manager cannot change the shares or withdraw the money.
+TipBoxCoin is a public proof-of-work blockchain built for tips. A guest scans a QR code and leaves a tip in TIPX. A contract on the network credits it in equal parts to everyone working at the business at that moment, from the waiter to the gardener, and pays it to their own wallets every 15 days. A manager decides who is on the staff list, but cannot change the shares or withdraw the money.
 
 ## Mine TIPX
 
@@ -67,7 +67,9 @@ The contracts are in [`contracts/`](contracts). None of them has an upgrade func
 | `TipPools.sol` | BNB Smart Chain | Tip pools in USDT. Not deployed yet; status at [tipboxcoin.net/usdt](https://tipboxcoin.net/usdt/) |
 | `TipxBridge.sol` | Both | Vault and token of the TIPX bridge. Not deployed yet; status and addresses at [tipboxcoin.net/bridge](https://tipboxcoin.net/bridge/) |
 
-The last two were compiled with Solidity 0.8.30 (optimizer 200, Cancun) and OpenZeppelin Contracts. The bridge depends on two signers run by the project and starts with small daily limits. No independent firm has audited these contracts yet.
+All contracts were compiled with Solidity 0.8.30 (optimizer 200, Cancun) and OpenZeppelin Contracts 5.6.1. The bridge depends on two signers run by the project and starts with small daily limits.
+
+**No independent firm has audited these contracts yet.** The project’s own review of 29 December 2026 lists what we found, what is fixed and what remains open: [English](audits/2026-12-29-security-review-en.md), [Türkçe](audits/2026-12-29-security-review-tr.md).
 
 ## Licence
 
