@@ -329,6 +329,187 @@ index 0000000..c13b675
 +	}
 +	return b
 +}
+diff --git a/cmd/geth/es_test.go b/cmd/geth/es_test.go
+new file mode 100644
+index 0000000..f80d00b
+--- /dev/null
++++ b/cmd/geth/es_test.go
+@@ -0,0 +1,175 @@
++package main
++
++import (
++	"context"
++	"encoding/hex"
++	"encoding/json"
++	"math/big"
++	"net/http"
++	"net/http/httptest"
++	"sync"
++	"testing"
++
++	"github.com/ethereum/go-ethereum/common"
++	"github.com/ethereum/go-ethereum/rpc"
++)
++
++// esDugum: TIPX tarafinin dugumu; sorulari havuz kontratinin sinama ortaminda calistirir
++type esDugum struct {
++	mu sync.Mutex
++	h  *hv
++}
++
++func (e *esDugum) Call(_ context.Context, m map[string]string, _ string) (string, error) {
++	e.mu.Lock()
++	defer e.mu.Unlock()
++	s := e.h.db.Snapshot()
++	defer e.h.db.RevertToSnapshot(s)
++	r, err := e.h.cagir(common.Address{9}, common.HexToAddress(m["to"]), 0, common.FromHex(m["data"]))
++	return "0x" + hex.EncodeToString(r), err
++}
++
++// Misafir tek kare kodda parayi secer. Yanlis eslesme bahsisi baska bir ekibe gonderir; bu yuzden kurallar burada tek tek denenir.
++func TestEsHavuz(t *testing.T) {
++	u, h := yeniUs(t), yeniHv(t)
++	s := &bnbSahte{u: u, makbuzlu: map[string]bool{}}
++	uc := httptest.NewServer(s)
++	defer uc.Close()
++	srv := rpc.NewServer()
++	dug := &esDugum{h: h}
++	if err := srv.RegisterName("eth", dug); err != nil {
++		t.Fatal(err)
++	}
++	p := &panel{sinir: yeniSinir(), veri: t.TempDir(), istemci: rpc.DialInProc(srv), odulTaban: big.NewInt(1000)}
++	d, err := dizinAc(p)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer d.db.Close()
++	p.dizin = d
++	yollar := p.gezginYollari()
++	g := p.usdt
++	g.rpc = []string{uc.URL}
++	unut := func() { g.mu.Lock(); g.depo = map[string]*bnbYanit{}; g.hak = 60; g.mu.Unlock() }
++	al := func(yol string) (int, map[string]any) {
++		t.Helper()
++		unut()
++		p.sinir = yeniSinir()
++		k := httptest.NewRecorder()
++		yollar.ServeHTTP(k, httptest.NewRequest(http.MethodGet, yol, nil))
++		var v map[string]any
++		json.Unmarshal(k.Body.Bytes(), &v)
++		return k.Code, v
++	}
++	es := func(yol string) float64 { // eslesen havuzun numarasi; yoksa 0
++		t.Helper()
++		k, v := al(yol)
++		if k != 200 || v["kurulu"] != true {
++			t.Fatal(yol, k, v)
++		}
++		if v["es"] == nil {
++			return 0
++		}
++		return v["es"].(map[string]any)["id"].(float64)
++	}
++	bekle := func(yol string, no float64) {
++		t.Helper()
++		if n := es(yol); n != no {
++			t.Fatalf("%s: beklenen %v, gelen %v", yol, no, n)
++		}
++	}
++	tamam := func(err error) {
++		t.Helper()
++		if err != nil {
++			t.Fatal(err)
++		}
++	}
++	A, B, C := adr(900), adr(901), adr(902)
++	tipx := func(kim common.Address, ad, yer string) { t.Helper(); tamam(h.yap(kim, 0, "havuzAc", ad, yer)) }
++	tipx(A, "Kafe X", "Lizbon") // 1
++
++	// --- USDT kontrati henuz yokken
++	if k, v := al("/api/es/1"); k != 200 || v["kurulu"] != false || v["es"] != nil {
++		t.Fatal(k, v)
++	}
++	// --- kurulduktan sonra
++	u.havuz, g.token = g.havuz, u.tok
++	u.db.SetCode(g.havuz, u.db.GetCode(u.kurT("TipPools", usDogrulayan)))
++	usdt := func(kim common.Address, ad, yer string) { t.Helper(); tamam(u.yap(kim, "openPool", g.token, ad, yer)) }
++	bekle("/api/es/1", 0)
++	usdt(B, "Kafe X", "Lizbon") // 1: ayni adi tasiyan baskasinin havuzu
++	bekle("/api/es/1", 0)
++	bekle("/api/usdt/es/1", 0)
++	usdt(A, "Kafe Y", "Lizbon") // 2: ayni kisinin baska isletmesi
++	usdt(A, "Kafe X", "Porto")  // 3: ayni adin baska subesi
++	bekle("/api/es/1", 0)
++	usdt(A, "  kafe   X ", "LIZBON") // 4: bosluk ve buyuk harf farki onemsiz
++	bekle("/api/es/1", 4)
++	bekle("/api/usdt/es/4", 1)
++	bekle("/api/usdt/es/3", 0)
++	tamam(u.yap(A, "openPool", u.tok2, "Kafe X", "Lizbon")) // 5: baska bir tokenin havuzu
++	bekle("/api/es/1", 4)
++	if k, _ := al("/api/usdt/es/5"); k != 404 {
++		t.Fatal("baska tokenin havuzu", k)
++	}
++	// personel sayisi ve onay eslesmeyle birlikte gelir
++	tamam(u.yap(A, "addStaff", big.NewInt(4), []common.Address{adr(1), adr(2)}))
++	if _, v := al("/api/es/1"); v["es"].(map[string]any)["personel"] != 2.0 || v["es"].(map[string]any)["onayli"] != false || len(v["es"].(map[string]any)) != 3 {
++		t.Fatal(v)
++	}
++	// --- birden cok aday: en yenisi; o kapaninca eskisi
++	usdt(A, "Kafe X", "Lizbon") // 6
++	bekle("/api/es/1", 6)
++	tamam(u.yap(A, "setClosed", big.NewInt(6), true))
++	bekle("/api/es/1", 4)
++	tipx(A, "Kafe X", "Lizbon") // 2
++	bekle("/api/usdt/es/4", 2)
++	tamam(h.yap(A, 0, "kapat", big.NewInt(2), true))
++	bekle("/api/usdt/es/4", 1)
++	// --- yalnizca biri devredilince eslesme biter, ikisi de devredilince geri gelir
++	tamam(u.yap(A, "offerPool", big.NewInt(4), C))
++	bekle("/api/es/1", 4)
++	tamam(u.yap(C, "acceptPool", big.NewInt(4)))
++	bekle("/api/es/1", 0)
++	bekle("/api/usdt/es/4", 0)
++	tamam(h.yap(A, 0, "devret", big.NewInt(1), C))
++	tamam(h.yap(C, 0, "devral", big.NewInt(1)))
++	bekle("/api/es/1", 4)
++	bekle("/api/usdt/es/4", 1)
++	// yardimci, yoneticisi oldugu havuz gibi sayilmaz
++	tipx(B, "Yardim", "") // 3
++	usdt(A, "Yardim", "") // 7
++	tamam(u.yap(A, "setAssistant", big.NewInt(7), B, true))
++	bekle("/api/es/3", 0)
++	// --- olmayan havuz, bozuk numara, yanit vermeyen ag
++	for _, y := range []string{"/api/es/99", "/api/es/x", "/api/usdt/es/99", "/api/usdt/es/x"} {
++		if k, _ := al(y); k != 404 {
++			t.Fatal(y, k)
++		}
++	}
++	s.bozuk.Store(1)
++	if k, _ := al("/api/es/1"); k != 503 {
++		t.Fatal("BNB ucu bozukken", k)
++	}
++	if k, _ := al("/api/havuz/1"); k != 200 {
++		t.Fatal("TIPX sayfasi BNB ucuna bagimli olmamali", k)
++	}
++	s.bozuk.Store(0)
++	p.istemci = nil
++	if k, _ := al("/api/usdt/es/4"); k != 503 {
++		t.Fatal("dugum yokken", k)
++	}
++}
++
++func TestAyniIsletme(t *testing.T) {
++	a := map[string]any{"yonetici": "0xaa", "ad": "Çınar Otel", "yer": "Lizbon", "kapali": true}
++	for _, x := range []struct {
++		yon, ad, yer string
++		kapali, ayni bool
++	}{{"0xaa", "Çınar Otel", "Lizbon", false, true}, {"0xaa", "çınar  otel ", " lizbon", false, true}, {"0xaa", "Çınar Otel", "Lizbon", true, false},
++		{"0xab", "Çınar Otel", "Lizbon", false, false}, {"0xaa", "Çınar Otel 2", "Lizbon", false, false}, {"0xaa", "Çınar Otel", "", false, false}, {"0xaa", "ÇınarOtel", "Lizbon", false, false}} {
++		if y := ayniIsletme(a, map[string]any{"yonetici": x.yon, "ad": x.ad, "yer": x.yer, "kapali": x.kapali}); y != x.ayni {
++			t.Errorf("%+v: %v", x, y)
++		}
++	}
++}
 diff --git a/cmd/geth/havuz_test.go b/cmd/geth/havuz_test.go
 new file mode 100644
 index 0000000..af8167d
@@ -4175,7 +4356,7 @@ index e099755..1d8abb1 100644
  	utils.StartNode(ctx, stack, isConsole)
 diff --git a/cmd/geth/metin_test.go b/cmd/geth/metin_test.go
 new file mode 100644
-index 0000000..3694cb2
+index 0000000..7918a9e
 --- /dev/null
 +++ b/cmd/geth/metin_test.go
 @@ -0,0 +1,60 @@
@@ -4193,7 +4374,7 @@ index 0000000..3694cb2
 +func TestSayfaMetinleri(t *testing.T) {
 +	anahtar := regexp.MustCompile(`data-(?:t|tp|ta|baslik)="([^"]+)"`)
 +	betik := regexp.MustCompile(`<script src="([^"?]+)`)
-+	cagri := regexp.MustCompile(`\bt\('([A-Za-z0-9_]+)'[,)]`)
++	cagri := regexp.MustCompile(`\b[tT]\('([A-Za-z0-9_]+)'[,)]`)
 +	metin := regexp.MustCompile(`(?m)(?:^\s*([A-Za-z0-9_]+): \[|\b([A-Za-z0-9_]+): METIN\.)`)
 +	sayfa := 0
 +	bak := func(yol string) {
@@ -4241,10 +4422,10 @@ index 0000000..3694cb2
 +}
 diff --git a/cmd/geth/panel.go b/cmd/geth/panel.go
 new file mode 100644
-index 0000000..da6414c
+index 0000000..d3411e4
 --- /dev/null
 +++ b/cmd/geth/panel.go
-@@ -0,0 +1,968 @@
+@@ -0,0 +1,969 @@
 +package main
 +
 +// TipBoxCoin paneli: dugumu yonetir, ag gezginini ve yonetim alanini sunar.
@@ -4295,7 +4476,7 @@ index 0000000..da6414c
 +	tbYeniYarilanma = 25_228_800       // blok; 5 saniyelik blokla yaklasik 4 yil
 +	tbDonem         = 40               // bu kadar yarilanmadan sonra odul biter
 +	tbIsaret        = "TipBoxCoin-RX2" // bu surumun ag kurallariyla kurulmus agin isareti
-+	tbSurum         = "4.3.3"
++	tbSurum         = "4.4.0"
 +)
 +
 +var (
@@ -4382,6 +4563,7 @@ index 0000000..da6414c
 +	indirme              indirici
 +	katil                *katilDefter
 +	kopru                *kopru
++	usdt                 *bnbAg // USDT havuzlarinin agi; ayni isletmenin oteki havuzu aranirken kullanilir
 +}
 +
 +// ------------------------------ arz ve odul ------------------------------
@@ -5847,10 +6029,10 @@ index 0000000..971898c
 +const derinSinir = 8
 diff --git a/cmd/geth/panel_gezgin.go b/cmd/geth/panel_gezgin.go
 new file mode 100644
-index 0000000..e40f346
+index 0000000..50da669
 --- /dev/null
 +++ b/cmd/geth/panel_gezgin.go
-@@ -0,0 +1,688 @@
+@@ -0,0 +1,691 @@
 +package main
 +
 +// Ag gezgini (herkese acik) ve cuzdanlar icin RPC
@@ -6261,7 +6443,7 @@ index 0000000..e40f346
 +	case "tokenler":
 +		l := d.sayfa("t", 0, 500)
 +		jsonYaz(w, 200, map[string]any{"liste": l, "toplam": len(l)})
-+	case "havuzlar", "havuz", "personel", "kisi":
++	case "havuzlar", "havuz", "personel", "kisi", "es":
 +		p.apiHavuz(w, r, d, y[0], arg, atla, adet)
 +	case "logo":
 +		b, err := d.db.Get([]byte("r"+ham(arg)), nil)
@@ -6517,6 +6699,9 @@ index 0000000..e40f346
 +	kisaYollar(m, "", "/bahsis")
 +	for _, g := range bnbAglari(p.veri) { // USDT havuzlari ayni sayfalari kullanir
 +		g := g
++		if !g.deneme {
++			p.usdt = g // p.mu, bu islevi cagiran gezginDinle'de kilitli
++		}
 +		kisaYollar(m, g.yol, g.yol)
 +		m.HandleFunc("/api"+g.yol+"/", p.bnbYolu(g))
 +		m.HandleFunc("/api"+g.yol+"/katil/", func(w http.ResponseWriter, r *http.Request) { p.katilIsle(w, r, g.kaynak()) })
@@ -6717,10 +6902,10 @@ index 0000000..ff896e1
 +}
 diff --git a/cmd/geth/panel_havuz.go b/cmd/geth/panel_havuz.go
 new file mode 100644
-index 0000000..0df5de8
+index 0000000..9840a43
 --- /dev/null
 +++ b/cmd/geth/panel_havuz.go
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,505 @@
 +package main
 +
 +// Bahsis havuzlari: gezgin dizini, okuma uclari ve 15 gunluk otomatik dagitim gorevlisi
@@ -7052,9 +7237,77 @@ index 0000000..0df5de8
 +		jsonYaz(w, 200, map[string]any{"liste": l})
 +		return
 +	}
++	if tur == "es" {
++		p.mu.RLock()
++		g := p.usdt
++		p.mu.RUnlock()
++		if g == nil {
++			jsonYaz(w, 200, map[string]any{"kurulu": false, "es": nil})
++			return
++		}
++		e, err := g.es(h)
++		switch {
++		case err == errKurulmadi:
++			jsonYaz(w, 200, map[string]any{"kurulu": false, "es": nil})
++		case err != nil:
++			hataYaz(w, 503, "dugum yanit vermiyor")
++		default:
++			jsonYaz(w, 200, map[string]any{"kurulu": true, "es": esYaz(e)})
++		}
++		return
++	}
 +	o := d.havuz(id)
 +	h["bahsis"], h["yetkili"], h["acilis"] = o.Bahsis, o.Yetkili, o.Acilis
 +	jsonYaz(w, 200, map[string]any{"havuz": h, "toplam": o.Hareket, "hareketler": d.sayfa("q"+u8(id), atla, adet), "adet": adet})
++}
++
++// ------------------- ayni isletmenin iki para birimindeki havuzu -------------------
++
++// Misafir tek kare kod okutur, parayi sayfada secer. Iki havuz ayri aglardadir; onlari ayni isletme yapan sey yoneticinin
++// cuzdani, havuzun adi ve yeridir. Baskasi yoneticinin cuzdaniyla havuz acamadigi icin bu eslesme taklit edilemez.
++// Yalnizca biri devredilirse eslesme biter. Kapali havuz eslesmez; birden cok aday varsa en yenisi alinir.
++func ayniIsletme(a, b map[string]any) bool {
++	duz := func(x any) string { s, _ := x.(string); return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
++	for _, k := range []string{"yonetici", "ad", "yer"} {
++		if duz(a[k]) != duz(b[k]) {
++			return false
++		}
++	}
++	return b["kapali"] != true
++}
++
++func esYaz(h map[string]any) any {
++	if h == nil {
++		return nil
++	}
++	return map[string]any{"id": h["id"], "personel": h["personel"], "onayli": h["onayli"]}
++}
++
++const esBak = 50 // yoneticinin en yeni bu kadar havuzuna bakilir
++
++// esTipx: BNB Chain'deki bir havuzun kendi agimizdaki esi
++func (p *panel) esTipx(h map[string]any) (map[string]any, error) {
++	p.mu.RLock()
++	d := p.dizin
++	p.mu.RUnlock()
++	if d == nil {
++		return nil, errBnbKapali
++	}
++	r, err := p.havuzOku("yonettigi", common.HexToAddress(h["yonetici"].(string)))
++	if err != nil {
++		return nil, err
++	}
++	l := r[0].([]*big.Int)
++	for i := len(l) - 1; i >= 0 && i >= len(l)-esBak; i-- {
++		x, err := p.havuzAyrinti(d, l[i].Uint64())
++		if err != nil {
++			return nil, err
++		}
++		if ayniIsletme(h, x) {
++			return x, nil
++		}
++	}
++	return nil, nil
 +}
 +
 +// ------------------------- otomatik dagitim gorevlisi -------------------------
@@ -10065,10 +10318,10 @@ index 0000000..efb212c
 +func pencereKoru(string) {}
 diff --git a/cmd/geth/panel_usdt.go b/cmd/geth/panel_usdt.go
 new file mode 100644
-index 0000000..838669d
+index 0000000..a6257ba
 --- /dev/null
 +++ b/cmd/geth/panel_usdt.go
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,695 @@
 +package main
 +
 +// USDT bahsis havuzlari. Havuzlar BNB Chain'deki TipPools kontratindadir (tbweb/bahsis/TipPools.sol).
@@ -10446,6 +10699,24 @@ index 0000000..838669d
 +	return l[0], nil
 +}
 +
++// es: kendi agimizdaki bir havuzun BNB Chain'deki esi (ayniIsletme)
++func (g *bnbAg) es(h map[string]any) (map[string]any, error) {
++	r, err := g.oku("runsOf", common.HexToAddress(h["yonetici"].(string)), g.token, big.NewInt(0), big.NewInt(esBak))
++	if err != nil {
++		return nil, err
++	}
++	l, err := g.havuzlar(r[1].([]*big.Int)) // en yenisi basta
++	if err != nil {
++		return nil, err
++	}
++	for _, x := range l {
++		if x != nil && ayniIsletme(h, x) {
++			return x, nil
++		}
++	}
++	return nil, nil
++}
++
 +func (g *bnbAg) yardimcilar(id uint64) ([]string, error) {
 +	r, err := g.oku("assistants", new(big.Int).SetUint64(id))
 +	if err != nil {
@@ -10683,7 +10954,7 @@ index 0000000..838669d
 +			y[ad] = liste
 +		}
 +		return y, nil
-+	case "havuz", "personel":
++	case "havuz", "personel", "es":
 +		id, err := strconv.ParseUint(arg, 10, 32)
 +		if err != nil {
 +			return nil, errHavuzYok
@@ -10704,6 +10975,15 @@ index 0000000..838669d
 +		h, err := g.ayrinti(id)
 +		if err != nil {
 +			return nil, err
++		}
++		if tur == "es" {
++			var e map[string]any
++			if !g.deneme {
++				if e, err = p.esTipx(h); err != nil {
++					return nil, err
++				}
++			}
++			return map[string]any{"kurulu": !g.deneme, "es": esYaz(e)}, nil
 +		}
 +		if h["yetkili"], err = g.yardimcilar(id); err != nil {
 +			return nil, err
@@ -13639,7 +13919,7 @@ index 0000000..02b03a5
 +}
 diff --git a/cmd/geth/tbweb/bahsis/bahsis.css b/cmd/geth/tbweb/bahsis/bahsis.css
 new file mode 100644
-index 0000000..de6ffc1
+index 0000000..04eee77
 --- /dev/null
 +++ b/cmd/geth/tbweb/bahsis/bahsis.css
 @@ -0,0 +1,39 @@
@@ -13655,7 +13935,7 @@ index 0000000..de6ffc1
 +.isl{background:var(--komur);color:#fff;border-radius:22px;padding:28px 26px;margin-bottom:18px}.isl h1{font-size:34px}.isl p{margin:6px 0 0;color:#cdd3dd}.isl .et{margin-top:14px}
 +.tamL{display:flex!important;gap:10px;align-items:flex-start;font-weight:500!important}.tamL input{flex:none;width:22px;height:22px;margin:1px 0 0;accent-color:var(--link)}#secL .dg{background:var(--mavi);border-color:var(--mavi);justify-content:center;font-weight:700}.adimlar{list-style:none;padding:0;margin:4px 0 0;counter-reset:a}.adimlar li{counter-increment:a;position:relative;padding-inline-start:58px;margin-bottom:22px}.adimlar li::before{content:counter(a);position:absolute;inset-inline-start:0;top:2px;width:38px;height:38px;border-radius:50%;background:var(--komur);color:#fff;display:grid;place-items:center;font-weight:700}.adimlar h2{font-size:19px}.adimlar p{margin:3px 0 0;color:var(--soluk)}#secA p{margin:10px 0 0;overflow-wrap:anywhere}.uyari p{margin:0}.uyari .dizi{margin-top:10px}.uyari .kucukdg{color:var(--yazi)}
 +.uyari{background:#fdeed3;color:#5c3a00;border-radius:13px;padding:13px 16px;margin:0 0 18px}
-+.iksec{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#e4e9f0;border-radius:13px;padding:4px}.iksec label{margin:0;cursor:pointer}.iksec input{position:absolute;opacity:0}.iksec span{display:grid;place-items:center;min-height:46px;border-radius:10px;text-align:center}.iksec :checked+span{background:#fff;box-shadow:0 1px 3px #0003}.iksec :focus-visible+span{outline:3px solid var(--mavi)}
++.iksec{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#e4e9f0;border-radius:13px;padding:4px}.iksec label{margin:0;cursor:pointer}.iksec input{position:absolute;opacity:0}.iksec span{display:grid;place-items:center;min-height:46px;border-radius:10px;text-align:center}.iksec :checked+span{background:#fff;box-shadow:0 1px 3px #0003}.iksec :focus-visible+span{outline:3px solid var(--mavi)}.iksec a{display:grid;place-items:center;min-height:46px;border-radius:10px;color:var(--yazi);font-weight:650;text-decoration:none}.iksec a[aria-current]{background:#fff;box-shadow:0 1px 3px #0003}#esK:not(:empty){margin-bottom:12px}#esP:not(:empty){margin-bottom:18px}
 +.hiz{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.hiz button{min-height:52px;border:1.5px solid #a9b1bd;background:#fff;border-radius:12px;font-weight:700;cursor:pointer}.hiz button:hover{border-color:var(--link)}
 +.sonuc{min-height:26px;margin:9px 0 16px;color:#155f38;font-weight:600}.bahsis details{border:0;margin-top:18px}.bahsis summary{font-size:16.5px;padding:10px 0}
 +.kare{width:170px;margin:14px 0}.kare svg{display:block;width:100%;height:auto}.kod.uzun{margin:8px 0}
@@ -13684,10 +13964,10 @@ index 0000000..de6ffc1
 +.denemeN{max-width:1132px;margin:18px auto 0;display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;justify-content:space-between}.denemeN .dizi{margin:0!important}.birim a{background:#e4e9f0}.birim [aria-current]{background:var(--komur)}@media(max-width:1170px){.denemeN{margin-inline:18px}}
 diff --git a/cmd/geth/tbweb/bahsis/bahsis.js b/cmd/geth/tbweb/bahsis/bahsis.js
 new file mode 100644
-index 0000000..7af02e4
+index 0000000..d7930d6
 --- /dev/null
 +++ b/cmd/geth/tbweb/bahsis/bahsis.js
-@@ -0,0 +1,386 @@
+@@ -0,0 +1,422 @@
 +'use strict';
 +const $ = i => document.getElementById(i);
 +// Ayni sayfalar iki yerde calisir: kendi agimizdaki TIPX havuzlari ('') ve BNB Chain'deki USDT havuzlari (/usdt, /usdt-test)
@@ -13703,7 +13983,7 @@ index 0000000..7af02e4
 +const kodlar = DILLER.map(x => x[0]);
 +{ const d = new URLSearchParams(location.search).get('dil'); if (kodlar.includes(d)) { yaz('dil', d); history.replaceState(null, '', location.pathname + location.hash); } }
 +let dil = [oku('dil'), ...navigator.languages.map(x => x.slice(0, 2).toLowerCase())].find(x => kodlar.includes(x)) || 'en';
-+const t = (k, x) => { const m = TEMEL && METIN['u_' + k] || METIN[k]; return (m?.[kodlar.indexOf(dil)] ?? m?.[1] ?? k).replaceAll('TIPX', AG.birim).replace('{x}', () => x); };
++const t = (k, x) => { const m = TEMEL && METIN['u_' + k] || METIN[k]; return (m?.[kodlar.indexOf(dil)] ?? m?.[1] ?? k).replaceAll('TIPX', AG.birim).replaceAll('{x}', () => x); };
 +const T = (k, x) => esc(t(k, x));
 +const yer = () => DILLER[kodlar.indexOf(dil)][2];
 +const sy = n => Number(n).toLocaleString(yer());
@@ -13779,7 +14059,7 @@ index 0000000..7af02e4
 +async function kopyala(m, b) { try { await navigator.clipboard.writeText(m); const e = b.textContent; b.textContent = t('kopyalandi'); setTimeout(() => b.textContent = e, 1600); } catch { mesaj(m); } }
 +
 +// ---------- personel adlari: yalnizca bu tarayicida ----------
-+const adlar = id => { try { return JSON.parse(oku('adlar' + TEMEL + '-' + id)) || {}; } catch { return {}; } };
++const adlar = (id, temel = TEMEL) => { try { return JSON.parse(oku('adlar' + temel + '-' + id)) || {}; } catch { return {}; } };
 +const adYaz = (id, y) => yaz('adlar' + TEMEL + '-' + id, JSON.stringify({ ...adlar(id), ...y }));
 +
 +// ---------- ad ve soyad kutulari ----------
@@ -13804,9 +14084,10 @@ index 0000000..7af02e4
 +
 +// ---------- para birimi: TIPX ya da USDT ----------
 +const agAdi = () => AG.deneme ? AG.ad : AG.ad + ' (BEP20)';
-+let birimler = null; // kurulu olan oteki birimler: [yol, ad]
-+async function birimBul() { // USDT kontrati kurulana kadar secim gorunmez
-+  if (birimler || ONIZ) return; birimler = [];
++let birimler = null, birimSoz = null; // kurulu olan oteki birimler: [yol, ad]
++const birimBul = () => birimSoz ||= birimAra();
++async function birimAra() { // USDT kontrati kurulana kadar secim gorunmez
++  birimler = []; if (ONIZ) return;
 +  const l = await Promise.all(['/usdt', '/usdt-test'].map(y => fetch('/api' + y + '/ozet').then(r => r.json()).catch(() => ({})))), acik = l.findIndex(o => o.kurulu);
 +  if (acik < 0 && !TEMEL) return;
 +  birimler = [['/bahsis', 'TIPX'], ...(l[0].kurulu ? [['/usdt', 'USDT']] : []), ...(l[1].kurulu && !l[0].kurulu || TEMEL === '/usdt-test' ? [['/usdt-test', 'USDT · ' + '{d}']] : [])];
@@ -13814,6 +14095,34 @@ index 0000000..7af02e4
 +}
 +const birimSec = s => (birimler || []).length < 2 ? '' : `<nav class="sek birim" aria-label="${T('uBirim')}">${birimler.map(([y, ad]) => `<a href="${y}/#/${s}"${y === (TEMEL || '/bahsis') ? ' aria-current="page"' : ''}>${esc(ad.replace('{d}', t('uDenK')))}</a>`).join('')}</nav>`;
 +const denemeNot = () => AG.deneme ? `<div class="uyari denemeN"><p>${T('uDen')}</p><p class="dizi">${AG.kurulu ? `<button class="kucukdg" data-is="testAl">${T('uAl')}</button>` : ''}<a class="kucukdg" href="https://www.bnbchain.org/en/testnet-faucet" target="_blank" rel="noopener">${T('uBnb')}</a></p></div>` : '';
++
++// ---------- ayni isletmenin oteki para birimindeki havuzu ----------
++// Misafir tek kare kod okutur, parayi formda secer. Iki havuz ayri aglardadir; yoneticisi, adi ve yeri ayni olanlari sunucu eslestirir.
++const OTE = TEMEL ? { ad: 'TIPX', yol: '/bahsis', api: '/api/', temel: '' } : { ad: 'USDT', yol: '/usdt', api: '/api/usdt/', temel: '/usdt' };
++const ESLI = !ONIZ && TEMEL !== '/usdt-test', ikisi = 'TIPX / USDT';
++const oteAl = async y => { let r, v; try { r = await fetch(OTE.api + y); v = await r.json(); } catch { throw Error('dugum'); } if (!r.ok) throw Error(r.status === 404 ? 'hYok' : 'dugum'); return v; };
++async function esSec() { // bahsis formundaki TIPX / USDT secimi; oteki ag yanit vermezse form eskisi gibi calisir
++  const k = $('esK'), h = havuz; if (!k || !ESLI) return; let ote = '';
++  try { if (h) { const e = (await al('es/' + h.id)).es; if (e?.personel) ote = 'h/' + e.id; } else { await birimBul(); if (birimler.some(x => x[0] === OTE.yol)) ote = 'kisi/' + kisiAdres; } } catch { return; }
++  if (!ote || !k.isConnected) return;
++  const [ben, s] = location.hash.slice(2).split('?'), l = [[TEMEL || '/bahsis', AG.birim, ben], [OTE.yol, OTE.ad, ote]]; if (TEMEL) l.reverse();
++  k.innerHTML = `<nav class="iksec" aria-label="${T('uBirim')}">${l.map(([y, ad, h]) => `<a href="${y}/#/${esc(h + (s ? '?' + s : ''))}"${ad === AG.birim ? ' aria-current="page"' : ''}>${ad}</a>`).join('')}</nav>`;
++}
++let esEksik = null; // oteki havuzda calisan ama burada olmayanlar: { ad: {adres: ad}, l: [adres] }
++async function esPanel() { // isletme sayfasindaki kart
++  const k = $('esP'), h = havuz; if (!k || !ESLI) return; let v, e, l = [];
++  try { v = await al('es/' + h.id); e = v.es; if (e && $('fPersonel')) for (let b = 0; ; b += 500) { const p = (await oteAl(`personel/${e.id}?bas=${b}`)).liste; l.push(...p.filter(x => x.aktif).map(x => x.adres)); if (p.length < 500) break; } } catch { return; }
++  if (!k.isConnected || v.kurulu === false || !e && h.yonetici !== hesap) return;
++  if (!e) { k.innerHTML = `<section class="kt"><h2>TIPX + USDT</h2><p>${T('esY', OTE.ad)}</p><p style="margin-bottom:0"><a class="dg" href="${OTE.yol}/#/isletme?es=${h.id}">${T('esB', OTE.ad)}</a></p></section>`; return; }
++  const A = { ...adlar(e.id, OTE.temel), ...adlar(h.id) }, burada = liste.filter(p => p.aktif).map(p => p.adres), say = x => x.slice(0, 8).map(a => A[a] || kis(a)).join(', ') + (x.length > 8 ? ` … (${sy(x.length)})` : '');
++  const eksik = l.filter(a => !burada.includes(a)), fazla = $('fPersonel') && e.personel ? burada.filter(a => !l.includes(a)) : []; esEksik = { l: eksik, ad: A };
++  k.innerHTML = `<section class="kt"><h2>TIPX + USDT</h2><p>${!e.personel ? T('esP', OTE.ad) : !h.personel ? T('esP', AG.birim) : T('esV', ikisi)}</p>${eksik.length ? `<p class="uyari">${T('esE', say(eksik))}</p>` : ''}${fazla.length ? `<p class="uyari">${T('esF', say(fazla))}</p>` : ''}
++  <p class="dizi" style="margin-bottom:0">${eksik.length ? `<button class="dg" data-is="esEkle">${T('ekleB')}</button>` : ''}<a class="kucukdg" href="${OTE.yol}/#/isletme/${e.id}">${T('esG', OTE.ad)}</a></p></section>`;
++}
++async function esKaynak(id) { // oteki havuzun adiyla ve yeriyle yeni havuz acmak icin
++  const [v, e] = await Promise.all([oteAl('havuz/' + id), oteAl('es/' + id)]); if (v.havuz.yonetici !== hesap) throw Error('yetYok');
++  if (e.es) { location.replace('#/isletme/' + e.es.id); return null; } return v.havuz;
++}
 +
 +// ---------- sayfalar ----------
 +async function giris() {
@@ -13836,7 +14145,7 @@ index 0000000..7af02e4
 +  const kapali = h.kapali ? 'kapaliP' : !h.personel ? 'bosP' : '';
 +  return `<div class="dar"><section class="isl"><h1>${esc(h.ad)}</h1><p>${esc([h.yer, nerede].filter(Boolean).join(' · '))}</p>${onayEt(h)}</section>
 +  ${h.onayli ? '' : `<p class="uyari">${T('onaysizU')}</p>`}${kapali ? `<p class="uyari">${T(kapali)}</p>` : ''}
-+  ${uygulamada(tipYolu(h.id, nerede))}<form class="kt" id="fTip"><fieldset style="border:0;padding:0;margin:0"><legend class="gz">${T('kimeS')}</legend><div class="iksec"><label><input type="radio" name="hedef" value="ekip" checked><span>${T('ekibe')}</span></label><label><input type="radio" name="hedef" value="kisi"><span>${T('tekk')}</span></label></div></fieldset>
++  ${uygulamada(tipYolu(h.id, nerede))}<form class="kt" id="fTip"><div id="esK"></div><fieldset style="border:0;padding:0;margin:0"><legend class="gz">${T('kimeS')}</legend><div class="iksec"><label><input type="radio" name="hedef" value="ekip" checked><span>${T('ekibe')}</span></label><label><input type="radio" name="hedef" value="kisi"><span>${T('tekk')}</span></label></div></fieldset>
 +  <p class="kucuk" id="hedefN">${T('kisiS', sy(h.personel))}</p><div id="kisiK" hidden><label for="kisiA">${T('tekA')}</label><input id="kisiA" class="kod" dir="ltr" placeholder="0x…" autocomplete="off" spellcheck="false"></div>
 +  ${miktarAlan()}${mesajAlan()}
 +  <button class="dg tam" style="margin-top:18px" id="verB" ${kapali ? 'data-kapali="1"' : ''}>${T('verB')}</button><p class="kucuk" style="margin-bottom:0">${T('gizli')}</p></form>
@@ -13845,7 +14154,7 @@ index 0000000..7af02e4
 +}
 +async function kisi(a) {
 +  if (!adresMi(a)) throw Error('adresHata'); havuz = null; kisiAdres = a;
-+  return `<div class="dar"><section class="isl"><h1>${T('tekk')}</h1><p class="kod uzun" dir="ltr">${esc(a)}</p></section>${uygulamada('/k/' + a)}<form class="kt" id="fTip"><p style="margin-top:0">${T('tekN')}</p>${miktarAlan()}${mesajAlan()}<button class="dg tam" style="margin-top:18px">${T('verB')}</button></form>${TEMEL ? dogrudan(a) : ''}</div>`;
++  return `<div class="dar"><section class="isl"><h1>${T('tekk')}</h1><p class="kod uzun" dir="ltr">${esc(a)}</p></section>${uygulamada('/k/' + a)}<form class="kt" id="fTip"><div id="esK"></div><p style="margin-top:0">${T('tekN')}</p>${miktarAlan()}${mesajAlan()}<button class="dg tam" style="margin-top:18px">${T('verB')}</button></form>${TEMEL ? dogrudan(a) : ''}</div>`;
 +}
 +function sonucYaz() {
 +  const n = tutar($('kac').value), ek = havuz && document.querySelector('[name=hedef]:checked')?.value === 'ekip';
@@ -13891,12 +14200,14 @@ index 0000000..7af02e4
 +  if (!adresMi(a)) throw Error('adresHata');
 +  bekleyenKisi = { ad: (s.get('ad') || '').slice(0, 30), soy: (s.get('soy') || '').slice(0, 30), a }; location.replace('#/isletme'); return '';
 +}
-+async function isletme(id, _, sek = 'personel') {
++async function isletme(id, s, sek = 'personel') {
 +  if (!hesap) return bagliDegil('iH', 'iA', '/isletme');
 +  if (id) return tekHavuz(id, sek);
++  const es = s.get('es'), k = ESLI && /^[0-9]{1,9}$/.test(es || '') ? await esKaynak(es) : 0; if (k === null) return '';
 +  const v = await al('kisi/' + hesap);
 +  if (bekleyenKisi && v.yonettigi.length === 1) { location.replace('#/isletme/' + v.yonettigi[0].id); return ''; }
-+  const form = `<form class="kt" id="fYeni"><h2>${T('yeniH')}</h2><p>${T('yeniY')}</p><label for="yAd">${T('adI')}</label><input id="yAd" maxlength="80" required><label for="yYer">${T('yerI')}</label><input id="yYer" maxlength="80"><p><button class="dg tam">${T('olusB')}</button></p><p class="kucuk" style="margin-bottom:0">${T('ucN')} ${T('yasal')}</p></form>`;
++  const form = `<form class="kt" id="fYeni"><h2>${k ? T('esB', AG.birim) : T('yeniH')}</h2><p>${k ? T('esA', OTE.ad) : T('yeniY')}</p><label for="yAd">${T('adI')}</label><input id="yAd" maxlength="80" required${k ? ` readonly value="${esc(k.ad)}"` : ''}><label for="yYer">${T('yerI')}</label><input id="yYer" maxlength="80"${k ? ` readonly value="${esc(k.yer)}"` : ''}><p><button class="dg tam">${T('olusB')}</button></p><p class="kucuk" style="margin-bottom:0">${T('ucN')} ${T('yasal')}</p></form>`;
++  if (k) return `<div class="dar">${form}</div>`;
 +  return `<div class="genis">${birimSec('isletme')}<h1>${T('iH')}</h1><p class="alt">${T('iA')}</p><div class="sutun">${v.yonettigi.length
 +    ? `<div class="havl" style="margin-top:0">${v.yonettigi.map(h => `<a href="#/isletme/${h.id}"><span>${esc(h.ad)}<small>${esc(h.yer ? h.yer + ' · ' : '')}${T('no')} ${h.id}${h.yardimci ? ' · ' + T('yetH') : ''}</small></span><small>${T('kisiS', sy(h.personel))}</small></a>`).join('')}</div>${form}`
 +    : `${form}<ol class="adimlar">${[1, 2, 3, 4].map(i => `<li><h2>${T('k' + i)}</h2><p>${T('k' + i + 'y')}</p></li>`).join('')}</ol>`}</div></div>`;
@@ -13910,7 +14221,7 @@ index 0000000..7af02e4
 +  <dl class="sy"><div><dt>${T('calisan')}</dt><dd>${sy(h.personel)}</dd></div><div><dt>${T('toplam')}</dt><dd>${miktar(h.toplam, 2)} <small>${AG.birim}</small></dd></div><div><dt>${T('bekleyen')}</dt><dd>${miktar(h.bekleyen, 2)} <small>${AG.birim}</small></dd></div><div><dt>${T('sonG')}</dt><dd style="font-size:19px">${donem(h)}</dd></div></dl>
 +  ${h.dagitilabilir ? `<p class="dizi"><button class="dg" data-is="dagit" data-id="${h.id}">${T('dagB')}</button></p>` : ''}
 +  <nav class="sek">${[['personel', 'bEkip'], ['kare', 'karH'], ['hareket', 'harH'], ...(sahip ? [['ayar', 'ayaH']] : [])].map(([a, b]) => `<a href="#/isletme/${id}/${a}"${a === sek ? ' aria-current="page"' : ''}>${T(b)}</a>`).join('')}</nav>`;
-+  if (sek === 'kare') return ust + `<section class="kt">${yerelNot()}${h.acilis && Date.now() / 1000 - h.acilis < 900 ? `<p class="uyari">${T('karBek')}</p>` : ''}<h2>${T('karH')}</h2><p>${T('karY')}</p><div class="onz" style="margin-top:18px"><div id="karK"></div><div><label for="karA" style="margin-top:0">${T('yerA')}</label><input id="karA" maxlength="40" placeholder="${T('yerO')}" value="${esc(karYer)}"><p class="kod uzun" id="karU" dir="ltr"></p><p class="dizi"><button class="dg" data-is="yazdir">${T('yazB')}</button><button class="kucukdg" style="min-height:48px" data-is="karKopya">${T('bagK')}</button></p></div></div></section></div>`;
++  if (sek === 'kare') return ust + `<div id="esP"></div><section class="kt">${yerelNot()}${h.acilis && Date.now() / 1000 - h.acilis < 900 ? `<p class="uyari">${T('karBek')}</p>` : ''}<h2>${T('karH')}</h2><p>${T('karY')}</p><div class="onz" style="margin-top:18px"><div id="karK"></div><div><label for="karA" style="margin-top:0">${T('yerA')}</label><input id="karA" maxlength="40" placeholder="${T('yerO')}" value="${esc(karYer)}"><p class="kod uzun" id="karU" dir="ltr"></p><p class="dizi"><button class="dg" data-is="yazdir">${T('yazB')}</button><button class="kucukdg" style="min-height:48px" data-is="karKopya">${T('bagK')}</button></p></div></div></section></div>`;
 +  if (sek === 'hareket') return ust + `<section class="kt"><ul class="ls">${v.hareketler.map(x => `<li><span><b>${T(x.tur === 'bahsis' ? 'harB' : 'harD')}</b><small>${esc(tarih(x.zaman, 1))}${x.mesaj ? ' · ' + esc(x.mesaj) : ''}</small></span><b>${miktar(x.miktar)} ${AG.birim}</b><small>${T('kisiK', sy(x.kisi))}</small></li>`).join('') || `<li>${T('harY')}</li>`}</ul><p style="margin-bottom:0"><a ${gez(h)}>${T('seff')}</a></p></section></div>`;
 +  if (sek === 'ayar' && sahip) { const o = await al('ozet').catch(() => ({})); return ust + `<div class="sutun"><form class="kt" id="fYetki"><h2>${T('yetH')}</h2><p>${T('yetY')}</p>${(h.yetkili || []).length ? `<ul class="ls">${h.yetkili.map(a => `<li><span class="kod">${esc(kis(a))}</span><button class="kucukdg" type="button" data-is="yetkiAl" data-a="${esc(a)}">${T('alY')}</button></li>`).join('')}</ul>` : ''}<label for="yetA">${T('tekA')}</label><input id="yetA" class="kod" dir="ltr" placeholder="0x…" required autocomplete="off" spellcheck="false"><p style="margin-bottom:0"><button class="dg">${T('verY')}</button></p></form>
 +   <div><section class="kt"><h2>${T('durH')}</h2><p>${T(h.kapali ? 'kapaliP' : 'durY')}</p><button class="kucukdg" data-is="kapat">${T(h.kapali ? 'acB' : 'kapB')}</button>${!h.onayli && o.mail ? `<p class="kucuk" style="margin-bottom:0">${T('basvur')} <a href="mailto:${esc(o.mail)}?subject=${encodeURIComponent(h.ad + ' #' + h.id)}">${esc(o.mail)}</a></p>` : ''}</section>
@@ -13919,7 +14230,7 @@ index 0000000..7af02e4
 +  liste = liste.filter(p => p.aktif || p.kazanc !== '0'); // hakki kalmayan eski calisan gosterilmez
 +  liste.sort((a, b) => b.aktif - a.aktif || (A[a.adres] || a.adres).localeCompare(A[b.adres] || b.adres, yer()));
 +  const k = bekleyenKisi; bekleyenKisi = null;
-+  return ust + `<div class="sutun ters"><div><section class="kt" id="katL" hidden></section><form class="kt" id="fPersonel"><h2>${T('pEkle')}</h2>${k ? `<p class="uyari">${T('dogruU')}</p>` : ''}${adKutu('pAd', k?.ad, k?.soy)}<label for="pA">${T('tekA')}</label><input id="pA" class="kod" dir="ltr" placeholder="0x…" autocomplete="off" spellcheck="false" required value="${esc(k?.a || '')}"><p class="kucuk">${T('adSak')}</p><p style="margin-bottom:0"><button class="dg tam">${T('ekleB')}</button></p></form>
++  return ust + `<div id="esP"></div><div class="sutun ters"><div><section class="kt" id="katL" hidden></section><form class="kt" id="fPersonel"><h2>${T('pEkle')}</h2>${k ? `<p class="uyari">${T('dogruU')}</p>` : ''}${adKutu('pAd', k?.ad, k?.soy)}<label for="pA">${T('tekA')}</label><input id="pA" class="kod" dir="ltr" placeholder="0x…" autocomplete="off" spellcheck="false" required value="${esc(k?.a || '')}"><p class="kucuk">${T('adSak')}</p><p style="margin-bottom:0"><button class="dg tam">${T('ekleB')}</button></p></form>
 +  <details class="kt"><summary>${T('topH')}</summary><form id="fListe"><p>${T('pEkleY')}</p><textarea id="pL" rows="5" required aria-label="${T('topH')}" placeholder="${T('ornekS')}" dir="ltr" spellcheck="false"></textarea>${liste.some(p => p.aktif) ? `<label class="tamL"><input type="checkbox" id="pTam"><span>${T('tamL')}</span></label>` : ''}<p style="margin-bottom:0"><button class="dg tam bos2">${T('ekleB')}</button></p></form></details><section class="kt">${liste.length > 10 ? `<input class="ara" id="pAra" type="search" autocomplete="off" placeholder="${T('araP')}" aria-label="${T('araP')}">` : ''}<ul class="ls" id="pListe">${liste.map(p => `<li data-ara="${esc(((A[p.adres] || '') + ' ' + p.adres).toLocaleLowerCase(yer()))}"><span><b${A[p.adres] ? '' : ' class="kod"'}>${esc(A[p.adres] || kis(p.adres))}</b><small>${!p.aktif ? T('ayrildi') : A[p.adres] ? `<span class="kod">${esc(kis(p.adres))}</span>` : ''}</small></span><b class="tk">${miktar(p.kazanc)} ${AG.birim}</b>${p.aktif ? `<button class="kucukdg" data-is="cikar" data-a="${esc(p.adres)}">${T('cikB')}</button>` : '<span></span>'}</li>`).join('') || `<li>${T('pBos')}</li>`}</ul>${liste.length ? `<p style="margin-bottom:0"><button class="kucukdg" data-is="listeIndir">${T('listeI')}</button></p>` : ''}</section></div>
 +  <div><section class="kt" id="katK"></section></div></div></div>`;
 +}
@@ -14012,7 +14323,7 @@ index 0000000..7af02e4
 +const ISLER = {
 +  bagla: async () => { mesaj(); await bagla(); await ciz(); },
 +  testAl: async () => { await yolla('claim', [], 'uAlT', { kime: AG.token }); },
-+  kur: async b => { await yolla('', [], 'kurT', { kime: AG.kurucu, ham: kurL[b.dataset.i].veri }); AG.kurulu = undefined; birimler = null; await agOku(1); await ciz(); birimBul(); },
++  kur: async b => { await yolla('', [], 'kurT', { kime: AG.kurucu, ham: kurL[b.dataset.i].veri }); AG.kurulu = undefined; birimSoz = null; await agOku(1); await ciz(); birimBul(); },
 +  onay: async b => { await yolla('onayla', [b.dataset.id, b.dataset.y, b.dataset.e], 'kayit'); await ciz(); },
 +  dagit: async b => { await yolla('dagit', [b.dataset.id, 50], 'dagT'); await ciz(); },
 +  ayril: async b => { if (await sorKutu(t('ayrB'), [[t('ayrB')]], [t('ayrN')]) === 0) { await yolla('ayril', [b.dataset.id], 'eski'); await ciz(); } },
@@ -14030,6 +14341,11 @@ index 0000000..7af02e4
 +  katYazdir: async () => yazdir('kkAfis', katAdres(kat.id, kat.kod), havuz.yer, katAdres(kat.id, kat.kod)),
 +  katYenile: async () => { if (await sorKutu(t('kkYen'), [[t('kkYen')]], [t('kkYenN')]) === 0) { await katSor(havuz.id, 'yenile', {}, giris_.al(havuz.id)); mesaj('kayit', 'iyi'); await katilimCiz(); } },
 +  katKabul: b => katKabul(b.dataset.no),
++  esEkle: async () => {
++    const { l, ad } = esEksik; if (await sorKutu(t('pEkle'), [[t('ekleB')]], [t('eklenecek', sy(l.length)), l.slice(0, 20).map(a => ad[a] || kis(a)).join(', ') + (l.length > 20 ? '…' : '')]) !== 0) return;
++    for (let i = 0; i < l.length; i += 100) { const p = l.slice(i, i + 100); await yolla('personelEkle', [havuz.id, { l: p }], 'ekleT', { x: sy(p.length) }); adYaz(havuz.id, Object.fromEntries(p.filter(a => ad[a]).map(a => [a, ad[a]]))); }
++    await ciz();
++  },
 +  katRed: async b => { await katSil(kat.liste.filter(x => x.no === b.dataset.no)); await katilimCiz(); }
 +};
 +document.addEventListener('click', e => {
@@ -14067,7 +14383,7 @@ index 0000000..7af02e4
 +  const f = { '': giris, h: tip, kisi, ekip, isletme, ekle, katil: katilSayfa, kur: kurSayfa, onay: onaySayfa }[ad] || giris;
 +  let h; try { h = TEMEL && AG.kurulu === false && ad !== 'kur' ? kurulmadi() : await f(arg || '', new URLSearchParams(s), alt || undefined); } catch (e) { h = `<div class="dar"><p class="kt">${T(e.message)}</p></div>`; }
 +  if (ben !== sira || h === '') return;
-+  $('sayfa').innerHTML = denemeNot() + h; if ($('fTip')) sonucYaz(); karCiz(); if ($('katK')) { kat = null; katilimCiz(); }
++  $('sayfa').innerHTML = denemeNot() + h; if ($('fTip')) { sonucYaz(); esSec(); } karCiz(); esPanel(); if ($('katK')) { kat = null; katilimCiz(); }
 +}
 +for (const k of SIRA) { const o = new Option(DILLER[kodlar.indexOf(k)][1], k); o.lang = k; $('dil').add(o); }
 +birimBul(); $('dil').value = dil; $('dil').onchange = e => { dil = e.target.value; yaz('dil', dil); ciz(); };
@@ -14110,10 +14426,10 @@ index 0000000..93dac8f
 +</html>
 diff --git a/cmd/geth/tbweb/bahsis/metin.js b/cmd/geth/tbweb/bahsis/metin.js
 new file mode 100644
-index 0000000..3b609a8
+index 0000000..7894d2d
 --- /dev/null
 +++ b/cmd/geth/tbweb/bahsis/metin.js
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,190 @@
 +'use strict';
 +// Sira: Turkce, Ingilizce, Almanca, Ispanyolca, Fransizca, Rusca, Arapca, Cince, Portekizce, Japonca, Korece. Ortak metinler ../diller.js dosyasindadir.
 +Object.assign(METIN, {
@@ -14268,6 +14584,14 @@ index 0000000..3b609a8
 +  basvur: ['“Onaylı” işareti için işletme bilgilerini ve havuz numaranı gönder:', 'To get the “Verified” mark, send your business details and pool number to:', 'Für das Zeichen „Geprüft“ sende Betriebsdaten und Topf-Nummer an:', 'Para obtener la marca «Verificado», envía los datos del negocio y el número del fondo a:', 'Pour obtenir la mention « Vérifié », envoyez vos informations et le numéro de cagnotte à :', 'Чтобы получить отметку «Проверено», отправьте данные заведения и номер фонда:', 'للحصول على علامة «معتمد» أرسل بيانات المنشأة ورقم الصندوق إلى:', '如需“已认证”标识，请将商家信息和资金池编号发送至：', 'Para receber o selo “Verificada”, envie os dados da empresa e o número do fundo para:', '「確認済み」の表示を受けるには、お店の情報とプール番号を次の宛先に送ってください：', '‘확인됨’ 표시를 받으려면 사업장 정보와 풀 번호를 다음 주소로 보내세요:'],
 +  ucretY: ['Cüzdanında işlem ücreti için yeterli TIPX yok.', 'Your wallet does not have enough TIPX for the network fee.', 'Deine Wallet hat nicht genug TIPX für die Gebühr.', 'Tu billetera no tiene TIPX suficientes para la comisión.', 'Votre portefeuille n’a pas assez de TIPX pour les frais.', 'В кошельке недостаточно TIPX для комиссии.', 'لا يوجد في محفظتك ما يكفي من TIPX للرسوم.', '钱包中的 TIPX 不足以支付手续费。', 'Sua carteira não tem TIPX suficiente para a taxa da rede.', 'ウォレットのTIPXがネットワーク手数料に足りません。', '지갑에 네트워크 수수료로 쓸 TIPX가 부족합니다.'],
 +  // ---------- USDT havuzlari (BNB Chain): "u_" ile baslayan metin ayni adli metnin yerine gecer; TIPX yazisi para biriminin adina cevrilir ----------
++  esY: ['Misafirler aynı kare kodla {x} de verebilsin. Bunun için aynı adla bir {x} havuzu açman yeter.', 'Let guests tip in {x} with the same QR code too. All you need is a {x} pool with the same name.', 'Gäste können mit demselben QR-Code auch Trinkgeld in {x} geben. Dafür genügt ein {x}-Topf mit demselben Namen.', 'Los clientes también pueden dejar propina en {x} con el mismo código QR. Basta con abrir un fondo de {x} con el mismo nombre.', 'Les clients peuvent aussi laisser un pourboire en {x} avec le même QR code. Il suffit d’ouvrir une cagnotte {x} du même nom.', 'Гости смогут оставлять чаевые и в {x} по тому же QR-коду. Для этого достаточно открыть фонд {x} с тем же названием.', 'يمكن للضيوف دفع الإكرامية بعملة {x} أيضًا بالرمز نفسه. يكفي أن تفتح صندوق {x} بالاسم نفسه.', '让客人用同一个二维码也能以 {x} 支付小费。只需开设一个同名的 {x} 资金池。', 'Os clientes também podem dar gorjeta em {x} com o mesmo QR code. Basta abrir um fundo em {x} com o mesmo nome.', '同じQRコードで、お客様が{x}でもチップを渡せるようになります。同じ名前の{x}のプールを開くだけです。', '손님이 같은 QR 코드로 {x} 팁도 줄 수 있습니다. 같은 이름으로 {x} 풀을 열기만 하면 됩니다.'],
++  esB: ['{x} havuzunu aç', 'Open the {x} pool', '{x}-Topf eröffnen', 'Abrir el fondo de {x}', 'Ouvrir la cagnotte {x}', 'Открыть фонд {x}', 'افتح صندوق {x}', '开设 {x} 资金池', 'Abrir o fundo em {x}', '{x}のプールを開く', '{x} 풀 열기'],
++  esV: ['Misafirler bu kare kodda para birimini seçebiliyor: {x}.', 'With this QR code, guests can choose the currency: {x}.', 'Mit diesem QR-Code wählen Gäste die Währung: {x}.', 'Con este código QR, los clientes eligen la moneda: {x}.', 'Avec ce QR code, les clients choisissent la monnaie : {x}.', 'По этому QR-коду гости сами выбирают валюту: {x}.', 'بهذا الرمز يختار الضيوف العملة: {x}.', '客人扫描此二维码后可选择币种：{x}。', 'Com este QR code, os clientes escolhem a moeda: {x}.', 'このQRコードで、お客様が通貨を選べます：{x}。', '손님이 이 QR 코드에서 통화를 고를 수 있습니다: {x}.'],
++  esP: ['{x} havuzunda henüz personel yok. Personel ekleyince misafirler {x} seçebilir.', 'The {x} pool has no staff yet. Guests can choose {x} once you add them.', 'Im {x}-Topf ist noch kein Personal. Sobald du es hinzufügst, können Gäste {x} wählen.', 'El fondo de {x} aún no tiene personal. Cuando lo añadas, los clientes podrán elegir {x}.', 'La cagnotte {x} n’a pas encore de personnel. Une fois l’équipe ajoutée, les clients pourront choisir {x}.', 'В фонде {x} пока нет сотрудников. Когда вы их добавите, гости смогут выбрать {x}.', 'لا يوجد موظفون في صندوق {x} بعد. عند إضافتهم سيتمكن الضيوف من اختيار {x}.', '{x} 资金池还没有员工。添加员工后，客人即可选择 {x}。', 'O fundo em {x} ainda não tem equipe. Depois que você a adicionar, os clientes poderão escolher {x}.', '{x}のプールにはまだスタッフがいません。追加すると、お客様が{x}を選べるようになります。', '{x} 풀에는 아직 직원이 없습니다. 직원을 추가하면 손님이 {x}를 고를 수 있습니다.'],
++  esE: ['Öteki havuzda var, burada yok: {x}. İşten ayrıldıysa öteki havuzdan da çıkar.', 'In the other pool but not here: {x}. If someone has left, remove them there too.', 'Im anderen Topf, aber nicht hier: {x}. Wer nicht mehr hier arbeitet, sollte auch dort entfernt werden.', 'En el otro fondo, pero no aquí: {x}. Si alguien ya no trabaja, quítalo también de allí.', 'Dans l’autre cagnotte, mais pas ici : {x}. Si quelqu’un est parti, retirez-le aussi de l’autre.', 'Есть в другом фонде, но не здесь: {x}. Если человек уволен, удалите его и там.', 'موجود في الصندوق الآخر وغير موجود هنا: {x}. إذا ترك أحدهم العمل فأزله من هناك أيضًا.', '在另一个资金池中但不在此处：{x}。如已离职，请在那边也移除。', 'Está no outro fundo, mas não aqui: {x}. Se alguém saiu, remova também de lá.', 'もう一方のプールにいて、ここにいない人：{x}。退職した人は、そちらからも外してください。', '다른 풀에는 있지만 여기에는 없음: {x}. 퇴사한 사람은 그쪽에서도 빼 주세요.'],
++  esF: ['Yalnızca bu havuzda: {x}. Öteki havuza da ekle.', 'Only in this pool: {x}. Add them to the other pool too.', 'Nur in diesem Topf: {x}. Füge sie auch im anderen Topf hinzu.', 'Solo en este fondo: {x}. Añádelos también al otro.', 'Seulement dans cette cagnotte : {x}. Ajoutez-les aussi à l’autre.', 'Только в этом фонде: {x}. Добавьте их и в другой.', 'في هذا الصندوق فقط: {x}. أضفهم إلى الصندوق الآخر أيضًا.', '仅在此资金池中：{x}。请也添加到另一个资金池。', 'Só neste fundo: {x}. Adicione também ao outro.', 'このプールにだけいる人：{x}。もう一方のプールにも追加してください。', '이 풀에만 있음: {x}. 다른 풀에도 추가하세요.'],
++  esG: ['{x} havuzuna git', 'Go to the {x} pool', 'Zum {x}-Topf', 'Ir al fondo de {x}', 'Aller à la cagnotte {x}', 'Перейти к фонду {x}', 'اذهب إلى صندوق {x}', '前往 {x} 资金池', 'Ir para o fundo em {x}', '{x}のプールへ', '{x} 풀로 이동'],
++  esA: ['Ad ve yer, {x} havuzundakiyle aynı kalır. Site iki havuzu böyle eşleştirir.', 'The name and place stay the same as in the {x} pool. That is how the site links the two.', 'Name und Ort bleiben wie im {x}-Topf. So verknüpft die Seite beide.', 'El nombre y el lugar son los mismos que en el fondo de {x}. Así el sitio los relaciona.', 'Le nom et le lieu restent ceux de la cagnotte {x}. C’est ainsi que le site les relie.', 'Название и место остаются такими же, как в фонде {x}. Так сайт связывает оба фонда.', 'يبقى الاسم والمكان كما في صندوق {x}. بهذا يربط الموقع بين الصندوقين.', '名称和地点与 {x} 资金池保持一致，网站据此关联两个资金池。', 'O nome e o local continuam iguais aos do fundo em {x}. É assim que o site liga os dois.', '名前と場所は{x}のプールと同じです。サイトはこれで2つのプールを結び付けます。', '이름과 장소는 {x} 풀과 같습니다. 사이트는 이것으로 두 풀을 연결합니다.'],
 +  uBirim: ['Bahşişin para birimi', 'Tip currency', 'Währung für das Trinkgeld', 'Moneda de la propina', 'Monnaie du pourboire', 'Валюта чаевых', 'عملة الإكرامية', '小费币种', 'Moeda da gorjeta', 'チップの通貨', '팁 통화'],
 +  uDenK: ['deneme', 'trial', 'Test', 'prueba', 'essai', 'проба', 'تجريبي', '试用', 'teste', '試用', '체험'],
 +  uDen: ['Deneme sürümü. BNB deneme ağında çalışır, buradaki paranın değeri yoktur.', 'Trial version on the BNB test network. The money here has no value.', 'Testversion im BNB-Testnetz. Das Geld hier hat keinen Wert.', 'Versión de prueba en la red de pruebas de BNB. El dinero de aquí no tiene valor.', 'Version d’essai sur le réseau de test de BNB. L’argent n’a ici aucune valeur.', 'Пробная версия в тестовой сети BNB. Деньги здесь ничего не стоят.', 'نسخة تجريبية على شبكة BNB الاختبارية. المال هنا بلا قيمة.', 'BNB 测试网络上的试用版。这里的钱没有价值。', 'Versão de teste na rede de testes da BNB. O dinheiro aqui não tem valor.', 'BNBのテストネットワークで動く試用版です。ここのお金に価値はありません。', 'BNB 테스트 네트워크에서 작동하는 체험판입니다. 여기의 돈은 가치가 없습니다.'],
@@ -21374,7 +21698,7 @@ index 0000000..a658d45
 +});
 diff --git a/cmd/geth/tbweb/site/diller.js b/cmd/geth/tbweb/site/diller.js
 new file mode 100644
-index 0000000..40e1813
+index 0000000..2ac95d8
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/diller.js
 @@ -0,0 +1,184 @@
@@ -21409,7 +21733,7 @@ index 0000000..40e1813
 +  k2: ['Personel kodu okutup katılır', 'Staff scan a code to join', 'Das Personal tritt per Code bei', 'El personal se une con un código', 'L’équipe rejoint avec un code', 'Персонал вступает по коду', 'ينضم الموظفون بمسح رمز', '员工扫码加入', 'A equipe entra lendo um código', 'スタッフはコードを読み取って参加', '직원은 코드를 스캔해 참여합니다'],
 +  k2y: ['Kendi cüzdanını indirir, işletmenin katılım kodunu okutur, adını yazar. Yönetici panelden onaylar, işten ayrılanı çıkarır.', 'Each person installs their own wallet, scans the join code and enters their name. The manager approves them in the business panel and removes those who leave.', 'Jede Person installiert ihre eigene Wallet, scannt den Beitrittscode und gibt den Namen ein. Die Leitung stimmt zu und entfernt Ausgeschiedene.', 'Cada persona instala su billetera, escanea el código y escribe su nombre. El encargado la aprueba en el panel y retira a quienes se van.', 'Chacun installe son portefeuille, scanne le code et saisit son nom. Le responsable approuve et retire ceux qui partent.', 'Каждый ставит свой кошелёк, сканирует код и вводит имя. Руководитель одобряет его в панели и убирает ушедших.', 'يثبّت كل موظف محفظته ويمسح رمز الانضمام ويكتب اسمه. يوافق عليه المدير من لوحة المنشأة ويزيل من يغادر.', '每人安装自己的钱包，扫描加入码并填写姓名。经理在商家面板中批准，并移除离职人员。', 'Cada pessoa instala a própria carteira, lê o código de entrada e informa o nome. O gerente aprova no painel da empresa e remove quem sai.', '各自がウォレットを入れ、参加コードを読み取って名前を入力します。店長が店舗パネルで承認し、辞めた人を外します。', '각자 자기 지갑을 설치하고 참여 코드를 스캔한 뒤 이름을 입력합니다. 관리자가 사업장 화면에서 승인하고, 그만둔 사람을 제외합니다.'],
 +  k3: ['Misafir kodu okutur', 'The guest scans the code', 'Der Gast scannt den Code', 'El cliente escanea el código', 'Le client scanne le code', 'Гость сканирует код', 'يمسح الضيف الرمز', '客人扫码', 'O cliente lê o código', 'お客様がコードを読み取る', '손님이 코드를 스캔합니다'],
-+  k3y: ['TIPX’i ekibin havuzuna gönderir. İsterse bir kişiye bireysel bahşiş de verebilir.', 'They send TIPX to the team’s pool, or tip one person directly if they prefer.', 'Er sendet TIPX in den Topf des Teams oder auf Wunsch direkt an eine Person.', 'Envía TIPX al fondo del equipo o, si quiere, directamente a una persona.', 'Il envoie des TIPX à la cagnotte ou, s’il le souhaite, à une seule personne.', 'Он отправляет TIPX в фонд команды или, по желанию, одному человеку.', 'يرسل TIPX إلى صندوق الفريق أو إلى شخص واحد إن أراد.', '将 TIPX 发送到团队资金池，也可以直接给某一位员工。', 'Ele envia TIPX para o fundo da equipe ou, se preferir, direto para uma pessoa.', 'チームのプールにTIPXを送ります。特定の一人に直接渡すこともできます。', '팀 풀에 TIPX를 보냅니다. 원하면 한 사람에게 직접 줄 수도 있습니다.'],
++  k3y: ['TIPX ya da USDT’yi ekibin havuzuna gönderir. İsterse bir kişiye bireysel bahşiş de verebilir.', 'They send TIPX or USDT to the team’s pool, or tip one person directly if they prefer.', 'Er sendet TIPX oder USDT in den Topf des Teams oder auf Wunsch direkt an eine Person.', 'Envía TIPX o USDT al fondo del equipo o, si quiere, directamente a una persona.', 'Il envoie des TIPX ou des USDT à la cagnotte ou, s’il le souhaite, à une seule personne.', 'Он отправляет TIPX или USDT в фонд команды или, по желанию, одному человеку.', 'يرسل TIPX أو USDT إلى صندوق الفريق أو إلى شخص واحد إن أراد.', '将 TIPX 或 USDT 发送到团队资金池，也可以直接给某一位员工。', 'Ele envia TIPX ou USDT para o fundo da equipe ou, se preferir, direto para uma pessoa.', 'チームのプールにTIPXかUSDTを送ります。特定の一人に直接渡すこともできます。', '팀 풀에 TIPX나 USDT를 보냅니다. 원하면 한 사람에게 직접 줄 수도 있습니다.'],
 +  k4: ['15 günde bir dağıtılır', 'Paid out every 15 days', 'Auszahlung alle 15 Tage', 'Se paga cada 15 días', 'Versé tous les 15 jours', 'Выплата каждые 15 дней', 'يُصرف كل 15 يومًا', '每 15 天发放', 'Pagamento a cada 15 dias', '15日ごとに支払い', '15일마다 지급'],
 +  k4y: ['Kurallar ağdaki kontratta yazılıdır. Yönetici payları değiştiremez, parayı çekemez.', 'The rules are written in a contract on the network. A manager cannot change shares or withdraw the money.', 'Die Regeln stehen in einem Vertrag im Netzwerk. Die Leitung kann weder Anteile ändern noch Geld abheben.', 'Las reglas están en un contrato de la red. El encargado no puede cambiar las partes ni retirar el dinero.', 'Les règles sont inscrites dans un contrat sur le réseau. Le responsable ne peut ni modifier les parts ni retirer l’argent.', 'Правила записаны в контракте сети. Руководитель не может менять доли или забрать деньги.', 'القواعد مكتوبة في عقد على الشبكة. لا يستطيع المدير تغيير الحصص أو سحب المال.', '规则写在网络合约中，经理无法更改份额或取走资金。', 'As regras estão escritas em um contrato na rede. O gerente não pode mudar as partes nem sacar o dinheiro.', 'ルールはネットワーク上のコントラクトに書かれています。店長が取り分を変えたり、お金を引き出したりすることはできません。', '규칙은 네트워크의 계약에 적혀 있습니다. 관리자는 몫을 바꾸거나 돈을 꺼낼 수 없습니다.'],
 +  mk: ['Kazım', 'Mining', 'Mining', 'Minería', 'Minage', 'Майнинг', 'التعدين', '挖矿', 'Mineração', 'マイニング', '채굴'],
@@ -21453,7 +21777,7 @@ index 0000000..40e1813
 +  m4: ['Sorular', 'Questions', 'Fragen', 'Preguntas', 'Questions', 'Вопросы', 'الأسئلة', '常见问题', 'Perguntas', '質問', '질문'],
 +  m5: ['Gezgin', 'Explorer', 'Explorer', 'Explorador', 'Explorateur', 'Обозреватель', 'المستكشف', '浏览器', 'Explorador', '探索', '탐색기'],
 +  h1: ['Tek bahşiş.\nBütün ekip.', 'One tip.\nThe whole team.', 'Ein Trinkgeld.\nDas ganze Team.', 'Una propina.\nTodo el equipo.', 'Un pourboire.\nToute l’équipe.', 'Одни чаевые.\nВся команда.', 'إكرامية واحدة.\nللفريق كله.', '一份小费，\n全队共享。', 'Uma gorjeta.\nA equipe inteira.', 'ひとつのチップを、\nチーム全員に。', '팁 하나,\n팀 모두에게.'],
-+  alt: ['Garson da bulaşıkçı da bahçıvan da aynı payı alır. Bahşiş TIPX ile verilir, havuzda toplanır ve 15 günde bir doğrudan cüzdanlara gider.', 'The waiter, the dishwasher and the gardener get the same share. Tips are given in TIPX, collected in a pool and paid straight to wallets every 15 days.', 'Service, Spülküche und Garten erhalten denselben Anteil. Trinkgeld in TIPX sammelt sich im Topf und geht alle 15 Tage direkt in die Wallets.', 'El camarero, el lavaplatos y el jardinero reciben lo mismo. Las propinas en TIPX se reúnen en un fondo y llegan a las billeteras cada 15 días.', 'Le serveur, le plongeur et le jardinier reçoivent la même part. Les pourboires en TIPX sont réunis puis versés sur les portefeuilles tous les 15 jours.', 'Официант, посудомойщик и садовник получают одинаково. Чаевые в TIPX собираются в фонде и каждые 15 дней поступают прямо в кошельки.', 'النادل وغاسل الأطباق والبستاني يحصلون على الحصة نفسها. تُجمع الإكراميات بعملة TIPX في صندوق وتصل إلى المحافظ كل 15 يومًا.', '服务员、洗碗工和园丁拿到同样的份额。小费以 TIPX 支付，汇入资金池，每 15 天直接发到钱包。', 'O garçom, o lavador de louça e o jardineiro recebem a mesma parte. As gorjetas são dadas em TIPX, reunidas em um fundo e pagas direto nas carteiras a cada 15 dias.', 'ウェイターも、皿洗いも、庭師も、取り分は同じ。チップはTIPXで受け取り、プールに集めて、15日ごとに各自のウォレットへ直接支払います。', '웨이터도, 설거지 담당도, 정원사도 같은 몫을 받습니다. 팁은 TIPX로 받아 풀에 모으고 15일마다 각자의 지갑으로 바로 지급합니다.'],
++  alt: ['Garson da bulaşıkçı da bahçıvan da aynı payı alır. Bahşiş TIPX ya da USDT ile verilir, havuzda toplanır ve 15 günde bir doğrudan cüzdanlara gider.', 'The waiter, the dishwasher and the gardener get the same share. Tips are given in TIPX or USDT, collected in a pool and paid straight to wallets every 15 days.', 'Service, Spülküche und Garten erhalten denselben Anteil. Trinkgeld in TIPX oder USDT sammelt sich im Topf und geht alle 15 Tage direkt in die Wallets.', 'El camarero, el lavaplatos y el jardinero reciben lo mismo. Las propinas en TIPX o USDT se reúnen en un fondo y llegan a las billeteras cada 15 días.', 'Le serveur, le plongeur et le jardinier reçoivent la même part. Les pourboires en TIPX ou en USDT sont réunis puis versés sur les portefeuilles tous les 15 jours.', 'Официант, посудомойщик и садовник получают одинаково. Чаевые в TIPX или USDT собираются в фонде и каждые 15 дней поступают прямо в кошельки.', 'النادل وغاسل الأطباق والبستاني يحصلون على الحصة نفسها. تُجمع الإكراميات بعملة TIPX أو USDT في صندوق وتصل إلى المحافظ كل 15 يومًا.', '服务员、洗碗工和园丁拿到同样的份额。小费以 TIPX 或 USDT 支付，汇入资金池，每 15 天直接发到钱包。', 'O garçom, o lavador de louça e o jardineiro recebem a mesma parte. As gorjetas são dadas em TIPX ou USDT, reunidas em um fundo e pagas direto nas carteiras a cada 15 dias.', 'ウェイターも、皿洗いも、庭師も、取り分は同じ。チップはTIPXかUSDTで受け取り、プールに集めて、15日ごとに各自のウォレットへ直接支払います。', '웨이터도, 설거지 담당도, 정원사도 같은 몫을 받습니다. 팁은 TIPX나 USDT로 받아 풀에 모으고 15일마다 각자의 지갑으로 바로 지급합니다.'],
 +  ekle: ['Ağı cüzdanıma ekle', 'Add network to my wallet', 'Netzwerk hinzufügen', 'Añadir la red a mi billetera', 'Ajouter le réseau', 'Добавить сеть в кошелёк', 'أضف الشبكة إلى محفظتي', '添加网络到钱包', 'Adicionar a rede à minha carteira', 'ウォレットにネットワークを追加', '내 지갑에 네트워크 추가'],
 +  sec: ['Cüzdan seç', 'Choose a wallet', 'Wallet auswählen', 'Elegir billetera', 'Choisir un portefeuille', 'Выбрать кошелёк', 'اختر محفظة', '选择钱包', 'Escolher uma carteira', 'ウォレットを選ぶ', '지갑 선택'],
 +  cuzdanim: ['Cüzdanım', 'My wallet', 'Meine Wallet', 'Mi billetera', 'Mon portefeuille', 'Мой кошелёк', 'محفظتي', '我的钱包', 'Minha carteira', 'マイウォレット', '내 지갑'],
@@ -21564,7 +21888,7 @@ index 0000000..40e1813
 +};
 diff --git a/cmd/geth/tbweb/site/index.html b/cmd/geth/tbweb/site/index.html
 new file mode 100644
-index 0000000..eb72d96
+index 0000000..06a3aeb
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/index.html
 @@ -0,0 +1,102 @@
@@ -21573,8 +21897,8 @@ index 0000000..eb72d96
 +<head>
 +<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 +<title>TipBoxCoin: One tip. The whole team.</title>
-+<meta name="description" content="The waiter, the dishwasher and the gardener get the same share. Tips are given in TIPX, collected in a pool and paid straight to wallets every 15 days.">
-+<meta property="og:title" content="TipBoxCoin: One tip. The whole team."><meta property="og:description" content="The waiter, the dishwasher and the gardener get the same share. Tips are given in TIPX, collected in a pool and paid straight to wallets every 15 days."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
++<meta name="description" content="The waiter, the dishwasher and the gardener get the same share. Tips are given in TIPX or USDT, collected in a pool and paid straight to wallets every 15 days.">
++<meta property="og:title" content="TipBoxCoin: One tip. The whole team."><meta property="og:description" content="The waiter, the dishwasher and the gardener get the same share. Tips are given in TIPX or USDT, collected in a pool and paid straight to wallets every 15 days."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
 +<link rel="alternate" hreflang="en" href="https://tipboxcoin.net/"><link rel="alternate" hreflang="pt" href="https://tipboxcoin.net/?dil=pt"><link rel="alternate" hreflang="ja" href="https://tipboxcoin.net/?dil=ja"><link rel="alternate" hreflang="ko" href="https://tipboxcoin.net/?dil=ko"><link rel="alternate" hreflang="es" href="https://tipboxcoin.net/?dil=es"><link rel="alternate" hreflang="zh" href="https://tipboxcoin.net/?dil=zh"><link rel="alternate" hreflang="de" href="https://tipboxcoin.net/?dil=de"><link rel="alternate" hreflang="ru" href="https://tipboxcoin.net/?dil=ru"><link rel="alternate" hreflang="tr" href="https://tipboxcoin.net/?dil=tr"><link rel="alternate" hreflang="fr" href="https://tipboxcoin.net/?dil=fr"><link rel="alternate" hreflang="ar" href="https://tipboxcoin.net/?dil=ar"><link rel="alternate" hreflang="x-default" href="https://tipboxcoin.net/">
 +<meta name="theme-color" content="#24252c"><link rel="icon" href="/logo.png?b=96"><link rel="stylesheet" href="/site.css">
 +</head>
@@ -21588,7 +21912,7 @@ index 0000000..eb72d96
 +<main id="ust">
 +<section class="kahraman"><div class="en">
 + <div class="soz"><h1 data-t="h1">One tip.
-+The whole team.</h1><p data-t="alt">The waiter, the dishwasher and the gardener get the same share. Tips are given in TIPX, collected in a pool and paid straight to wallets every 15 days.</p>
++The whole team.</h1><p data-t="alt">The waiter, the dishwasher and the gardener get the same share. Tips are given in TIPX or USDT, collected in a pool and paid straight to wallets every 15 days.</p>
 +  <div class="dugmeler"><a class="dg" href="/bahsis/#/isletme" data-bahsis="#/isletme" data-t="havB">Open a pool for my business</a><a class="dg bos" href="/bahsis/#/" data-bahsis="#/" data-t="bH">Leave a tip</a></div></div>
 + <div class="sahne"><img class="para" src="/logo.png" srcset="/logo.png?b=320 320w, /logo.png 512w" sizes="(max-width:640px) 190px, 430px" alt="" width="460" height="460"></div>
 +</div>
@@ -21614,7 +21938,7 @@ index 0000000..eb72d96
 +</div></section>
 +
 +<section class="bolum koyu" id="nasil"><div class="en"><h2 data-t="kB">The same system for a café or a large hotel</h2>
-+ <ol class="adim"><li><h3 data-t="k1">The business opens a pool</h3><p data-t="k1y">Each pool has its own QR code for tables, reception or rooms.</p></li><li><h3 data-t="k2">Staff scan a code to join</h3><p data-t="k2y">Each person installs their own wallet, scans the join code and enters their name. The manager approves them in the business panel and removes those who leave.</p></li><li><h3 data-t="k3">The guest scans the code</h3><p data-t="k3y">They send TIPX to the team’s pool, or tip one person directly if they prefer.</p></li><li><h3 data-t="k4">Paid out every 15 days</h3><p data-t="k4y">The rules are written in a contract on the network. A manager cannot change shares or withdraw the money.</p></li></ol>
++ <ol class="adim"><li><h3 data-t="k1">The business opens a pool</h3><p data-t="k1y">Each pool has its own QR code for tables, reception or rooms.</p></li><li><h3 data-t="k2">Staff scan a code to join</h3><p data-t="k2y">Each person installs their own wallet, scans the join code and enters their name. The manager approves them in the business panel and removes those who leave.</p></li><li><h3 data-t="k3">The guest scans the code</h3><p data-t="k3y">They send TIPX or USDT to the team’s pool, or tip one person directly if they prefer.</p></li><li><h3 data-t="k4">Paid out every 15 days</h3><p data-t="k4y">The rules are written in a contract on the network. A manager cannot change shares or withdraw the money.</p></li></ol>
 + <div class="dugmeler"><a class="dg" href="/bahsis/#/isletme" data-bahsis="#/isletme" data-t="havB">Open a pool for my business</a><a class="dg bos" href="/bahsis/#/ekip" data-bahsis="#/ekip" data-t="bP">I’m staff, show my share</a></div>
 +</div></section>
 +
