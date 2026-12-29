@@ -56,7 +56,18 @@ bash consensus/ethash/rx/derle.sh      # builds RandomX (needs g++ and cmake)
 CGO_ENABLED=1 go build -tags netgo,osusergo -o tipboxcoin ./cmd/geth
 ```
 
-The contracts are in [`contracts/`](contracts): `BahsisHavuzu.sol` (tip pools), `TipBox.sol` (direct tips and gift links), `TokenFabrikasi.sol` (tokens of businesses). They are part of the first block and have no upgrade function. `ReserveLock.sol` holds the project reserve; it was deployed later and has no upgrade function either.
+The contracts are in [`contracts/`](contracts). None of them has an upgrade function.
+
+| File | Network | What it does |
+|---|---|---|
+| `BahsisHavuzu.sol` | TipBoxCoin, first block | Tip pools |
+| `TipBox.sol` | TipBoxCoin, first block | Direct tips and gift links |
+| `TokenFabrikasi.sol` | TipBoxCoin, first block | Tokens of businesses |
+| `ReserveLock.sol` | TipBoxCoin | Holds the project reserve |
+| `TipPools.sol` | BNB Smart Chain | Tip pools in USDT. Not deployed yet; status at [tipboxcoin.net/usdt](https://tipboxcoin.net/usdt/) |
+| `TipxBridge.sol` | Both | Vault and token of the TIPX bridge. Not deployed yet; status and addresses at [tipboxcoin.net/bridge](https://tipboxcoin.net/bridge/) |
+
+The last two were compiled with Solidity 0.8.30 (optimizer 200, Cancun) and OpenZeppelin Contracts. The bridge depends on two signers run by the project and starts with small daily limits. No independent firm has audited these contracts yet.
 
 ## Licence
 
