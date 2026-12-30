@@ -6265,7 +6265,7 @@ index 0000000..cacda81
 +}
 diff --git a/cmd/geth/panel.go b/cmd/geth/panel.go
 new file mode 100644
-index 0000000..fe39f12
+index 0000000..8582973
 --- /dev/null
 +++ b/cmd/geth/panel.go
 @@ -0,0 +1,1021 @@
@@ -6322,7 +6322,7 @@ index 0000000..fe39f12
 +	tbYeniYarilanma = 25_228_800       // blok; 5 saniyelik blokla yaklasik 4 yil
 +	tbDonem         = 40               // bu kadar yarilanmadan sonra odul biter
 +	tbIsaret        = "TipBoxCoin-RX2" // bu surumun ag kurallariyla kurulmus agin isareti
-+	tbSurum         = "4.7.1"
++	tbSurum         = "4.7.2"
 +)
 +
 +var (
@@ -29781,7 +29781,7 @@ index 0000000..9615d2e
 +ciz(); ozetAl(() => {});
 diff --git a/cmd/geth/tbweb/site/business/index.html b/cmd/geth/tbweb/site/business/index.html
 new file mode 100644
-index 0000000..eca3164
+index 0000000..3278295
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/business/index.html
 @@ -0,0 +1,64 @@
@@ -29810,7 +29810,7 @@ index 0000000..eca3164
 +<div class="en ekr3">
 + <figure class="ekr"><figcaption data-t="isT1">The guest’s phone</figcaption><div class="ekrI"><div class="ekrC"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#cip"/></svg><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#cip"/></svg><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#cip"/></svg><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#cip"/></svg><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#cip"/></svg></div><b data-t="isE1">You have 10 tokens</b><span data-t="isE1a">Who would you like to give to?</span><span class="ekrD" data-t="isE1b">Give 5 to the team</span></div></figure>
 + <figure class="ekr"><figcaption data-t="isT2">The staff member’s phone</figcaption><div class="ekrI"><div class="ekrC tek"><svg viewBox="0 0 100 100" aria-hidden="true"><use href="#cip"/></svg><strong>12</strong></div><b data-t="isE2">tokens · worth $12</b><span class="ekrN" data-t="isE2b">Pay day is Friday. You do not have to do anything.</span></div></figure>
-+ <figure class="ekr"><figcaption data-t="isT3">Your page</figcaption><div class="ekrI"><b data-t="isE3">Weekly payment</b><ul><li><span>Maria Lopez</span><bdi data-t="isE3a">$12</bdi></li><li><span>Ahmet Kaya</span><bdi data-t="isE3a">$12</bdi></li><li><span>Linh Tran</span><bdi data-t="isE3c">$9</bdi></li></ul><span class="ekrD" data-t="isE3b">I have paid $33 in total to 3 people</span></div></figure>
++ <figure class="ekr"><figcaption data-t="isT3">Your page</figcaption><div class="ekrI"><b data-t="isE3">Weekly payment</b><ul><li><span>Maria Lopez</span><bdi data-t="isE3a">$12</bdi></li><li><span>Daniel Berg</span><bdi data-t="isE3a">$12</bdi></li><li><span>Linh Tran</span><bdi data-t="isE3c">$9</bdi></li></ul><span class="ekrD" data-t="isE3b">I have paid $33 in total to 3 people</span></div></figure>
 +</div></section>
 +
 +<section class="bolum" id="nasil"><div class="en"><h2 data-t="isN">How it works in four steps</h2>
