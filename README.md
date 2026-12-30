@@ -13,7 +13,7 @@ Mining runs on an ordinary processor. No graphics card is needed.
 2. Extract the whole zip file and open `TipBoxCoin.exe` (Windows) or `./tipboxcoin` (Linux).
 3. Enter your wallet address and choose a password. The program finds the network by itself and starts mining.
 
-You need a 64-bit computer, 8 GB of memory (3 GB free) and 30 GB of free disk space. Mining uses electricity. We promise no earnings.
+You need a 64-bit computer, 8 GB of memory (3 GB free) and 30 GB of free disk space. Mining uses electricity. Rewards go straight to your wallet.
 
 Windows and antivirus programs may warn about mining software, and the program has no publisher signature yet. Compare the SHA-256 code of your download with `SHA256.txt` in the release.
 
@@ -55,7 +55,7 @@ Done:
 
 Now: the first businesses use their pools with real teams, and more computers join the network.
 
-Next, in this order and without promised dates:
+Next, in this order:
 
 1. Independent audit by an outside firm. The limits of the bridge stay small until then.
 2. TIPX / USDT market on a decentralised exchange. Rules and access may differ by country.
@@ -92,4 +92,4 @@ All contracts were compiled with Solidity 0.8.30 (optimizer 200, Cancun) and Ope
 
 core-geth parts: LGPL-3.0 and GPL-3.0. RandomX: BSD-3-Clause. Contact: info@tipboxcoin.net
 
-TIPX is the coin of a new network. It is not listed on any exchange, its value is not guaranteed, and nothing here is investment advice.
+TIPX is a crypto asset, and its value can go up or down. Exchange trading has not started yet; a TIPX/USDT market is on the roadmap. Nothing here is investment advice.
