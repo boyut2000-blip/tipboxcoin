@@ -1,7 +1,7 @@
 <p align="center"><img src="logo/tipx-256.png" width="160" alt="TipBoxCoin logo"></p>
 
 <h1 align="center">TipBoxCoin (TIPX)</h1>
-<p align="center"><b>One tip. The whole team.</b><br><a href="https://tipboxcoin.net">tipboxcoin.net</a> · <a href="https://tipboxcoin.net/whitepaper/">Whitepaper</a> · <a href="https://tipboxcoin.net/tokenomics/">Tokenomics</a> · <a href="https://tipboxcoin.net/explorer/">Explorer</a> · <a href="https://tipboxcoin.net/faq/">FAQ</a></p>
+<p align="center"><b>One tip. The whole team.</b><br><a href="https://tipboxcoin.net">tipboxcoin.net</a> · <a href="https://tipboxcoin.net/whitepaper/">Whitepaper</a> · <a href="https://tipboxcoin.net/tokenomics/">Tokenomics</a> · <a href="https://tipboxcoin.net/explorer/">Explorer</a> · <a href="https://tipboxcoin.net/faq/">FAQ</a> · <a href="https://t.me/tipbox_coin">Telegram</a></p>
 
 TipBoxCoin is a public proof-of-work blockchain built for tips. A guest scans a QR code and leaves a tip in TIPX or USDT. A contract credits it in equal parts to everyone working at the business at that moment, from the waiter to the gardener, and pays it to their own wallets every 15 days. A manager decides who is on the staff list, but cannot change the shares or withdraw the money.
 

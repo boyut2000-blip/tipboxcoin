@@ -4919,7 +4919,7 @@ index 0000000..cacda81
 +}
 diff --git a/cmd/geth/panel.go b/cmd/geth/panel.go
 new file mode 100644
-index 0000000..b341d15
+index 0000000..daec58a
 --- /dev/null
 +++ b/cmd/geth/panel.go
 @@ -0,0 +1,1016 @@
@@ -4976,7 +4976,7 @@ index 0000000..b341d15
 +	tbYeniYarilanma = 25_228_800       // blok; 5 saniyelik blokla yaklasik 4 yil
 +	tbDonem         = 40               // bu kadar yarilanmadan sonra odul biter
 +	tbIsaret        = "TipBoxCoin-RX2" // bu surumun ag kurallariyla kurulmus agin isareti
-+	tbSurum         = "4.4.6"
++	tbSurum         = "4.4.7"
 +)
 +
 +var (
@@ -5941,7 +5941,7 @@ index 0000000..b341d15
 +}
 diff --git a/cmd/geth/panel_arama.go b/cmd/geth/panel_arama.go
 new file mode 100644
-index 0000000..a5affae
+index 0000000..8284e1f
 --- /dev/null
 +++ b/cmd/geth/panel_arama.go
 @@ -0,0 +1,320 @@
@@ -6172,7 +6172,7 @@ index 0000000..a5affae
 +		map[string]any{"@type": "WebSite", "@id": kopruSite + "/#website", "name": "TipBoxCoin", "alternateName": []string{"TIPX", "tipboxcoin.net"}, "url": kopruSite + "/",
 +			"publisher": map[string]string{"@id": kopruSite + "/#organization"}},
 +		map[string]any{"@type": "Organization", "@id": kopruSite + "/#organization", "name": "TipBoxCoin", "url": kopruSite + "/", "logo": kopruSite + "/logo.png", "email": "info@tipboxcoin.net",
-+			"sameAs": []string{"https://x.com/tipbox_coin", "https://www.instagram.com/tipboxcoin", "https://github.com/boyut2000-blip/tipboxcoin", "https://medium.com/@tipbox_coin"}}}})
++			"sameAs": []string{"https://x.com/tipbox_coin", "https://t.me/tipbox_coin", "https://www.instagram.com/tipboxcoin", "https://github.com/boyut2000-blip/tipboxcoin", "https://medium.com/@tipbox_coin"}}}})
 +}
 +
 +// soruBilgisi: sorular sayfasindaki soru ve cevaplar. Google bunu artik ayri gostermez, sayfayi anlamak icin okur; baska aramalar gosterir.
@@ -23571,7 +23571,7 @@ index 0000000..0d64634
 \ No newline at end of file
 diff --git a/cmd/geth/tbweb/site/bridge/index.html b/cmd/geth/tbweb/site/bridge/index.html
 new file mode 100644
-index 0000000..2100124
+index 0000000..58b2f6e
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/bridge/index.html
 @@ -0,0 +1,48 @@
@@ -23618,7 +23618,7 @@ index 0000000..2100124
 +<dialog id="sec"><h2 data-t="hangi">Which wallet?</h2><div id="secL"></div><button type="button" class="dg cizgi tam" id="secK" data-t="kapa">Close</button></dialog>
 +<footer><div class="en"><div class="altm"><a class="marka" href="/"><img src="/logo.png?b=96" alt="" width="32" height="32">TipBoxCoin</a>
 + <nav><a href="/#cuzdanlar" data-t="m1">Wallets</a><a href="/mining/" data-t="mk">Mining</a><a href="/tokenomics/" data-t="mt">Tokenomics</a><a href="/whitepaper/" data-t="mw">Whitepaper</a><a href="/explorer/" data-gezgin="" data-t="m5">Explorer</a><a href="/bridge/" data-t="kpKo">Bridge</a><a href="/security/" data-t="gvH">Security review</a><a href="/faq/" data-t="m4">Questions</a></nav>
-+ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
++ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://t.me/tipbox_coin" target="_blank" rel="noopener">Telegram</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
 + <p data-t="dip">TIPX is a crypto asset, and its value can go up or down. This site gives no investment advice.</p></div></footer>
 +<script src="/diller.js"></script><script src="/sayfa-metin.js"></script><script src="/bridge/metin.js"></script><script src="/ortak.js"></script><script src="/bridge/bridge.js"></script>
 +</body>
@@ -23913,7 +23913,7 @@ index 0000000..f470c1b
 +ciz(); ozetAl(() => {});
 diff --git a/cmd/geth/tbweb/site/faq/index.html b/cmd/geth/tbweb/site/faq/index.html
 new file mode 100644
-index 0000000..5266748
+index 0000000..ea6d16d
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/faq/index.html
 @@ -0,0 +1,41 @@
@@ -23953,7 +23953,7 @@ index 0000000..5266748
 +</main>
 +<footer><div class="en"><div class="altm"><a class="marka" href="/"><img src="/logo.png?b=96" alt="" width="32" height="32">TipBoxCoin</a>
 + <nav><a href="/#cuzdanlar" data-t="m1">Wallets</a><a href="/mining/" data-t="mk">Mining</a><a href="/tokenomics/" data-t="mt">Tokenomics</a><a href="/whitepaper/" data-t="mw">Whitepaper</a><a href="/explorer/" data-gezgin="" data-t="m5">Explorer</a><a href="/bridge/" data-t="kpKo" data-kopru hidden>Bridge</a><a href="/security/" data-t="gvH">Security review</a><a href="/faq/" data-t="m4">Questions</a></nav>
-+ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
++ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://t.me/tipbox_coin" target="_blank" rel="noopener">Telegram</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
 + <p data-t="dip">TIPX is a crypto asset, and its value can go up or down. This site gives no investment advice.</p></div></footer>
 +<script src="/diller.js"></script><script src="/faq/metin.js"></script><script src="/ortak.js"></script><script src="/faq/faq.js"></script>
 +</body>
@@ -24016,7 +24016,7 @@ index 0000000..a32294e
 \ No newline at end of file
 diff --git a/cmd/geth/tbweb/site/index.html b/cmd/geth/tbweb/site/index.html
 new file mode 100644
-index 0000000..a360975
+index 0000000..8530de1
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/index.html
 @@ -0,0 +1,107 @@
@@ -24121,7 +24121,7 @@ index 0000000..a360975
 +</main>
 +<footer><div class="en"><div class="altm"><a class="marka" href="/"><img src="/logo.png?b=96" alt="" width="32" height="32">TipBoxCoin</a>
 + <nav><a href="/#cuzdanlar" data-t="m1">Wallets</a><a href="/mining/" data-t="mk">Mining</a><a href="/tokenomics/" data-t="mt">Tokenomics</a><a href="/whitepaper/" data-t="mw">Whitepaper</a><a href="/explorer/" data-gezgin="" data-t="m5">Explorer</a><a href="/bridge/" data-t="kpKo" data-kopru hidden>Bridge</a><a href="/security/" data-t="gvH">Security review</a><a href="/faq/" data-t="m4">Questions</a></nav>
-+ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
++ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://t.me/tipbox_coin" target="_blank" rel="noopener">Telegram</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
 + <p data-t="dip">TIPX is a crypto asset, and its value can go up or down. This site gives no investment advice.</p></div></footer>
 +<dialog id="sec"><h2 data-t="hangi">Which wallet?</h2><div id="secL"></div><button type="button" class="dg bos" id="secK" data-t="vazgec">Cancel</button></dialog>
 +<script src="/qrcode.js"></script><script src="/diller.js"></script><script src="/ortak.js"></script><script src="/site.js"></script>
@@ -24226,7 +24226,7 @@ index 0000000..ef6cb68
 \ No newline at end of file
 diff --git a/cmd/geth/tbweb/site/lock/index.html b/cmd/geth/tbweb/site/lock/index.html
 new file mode 100644
-index 0000000..b36d501
+index 0000000..8c781df
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/lock/index.html
 @@ -0,0 +1,39 @@
@@ -24264,7 +24264,7 @@ index 0000000..b36d501
 +<dialog id="sec"><h2 data-t="hangi">Which wallet?</h2><div id="secL"></div><button type="button" class="dg cizgi tam" id="secK" data-t="kapa">Close</button></dialog>
 +<footer><div class="en"><div class="altm"><a class="marka" href="/"><img src="/logo.png?b=96" alt="" width="32" height="32">TipBoxCoin</a>
 + <nav><a href="/#cuzdanlar" data-t="m1">Wallets</a><a href="/mining/" data-t="mk">Mining</a><a href="/tokenomics/" data-t="mt">Tokenomics</a><a href="/whitepaper/" data-t="mw">Whitepaper</a><a href="/explorer/" data-gezgin="" data-t="m5">Explorer</a><a href="/bridge/" data-t="kpKo" data-kopru hidden>Bridge</a><a href="/security/" data-t="gvH">Security review</a><a href="/faq/" data-t="m4">Questions</a></nav>
-+ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
++ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://t.me/tipbox_coin" target="_blank" rel="noopener">Telegram</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
 + <p data-t="dip">TIPX is a crypto asset, and its value can go up or down. This site gives no investment advice.</p></div></footer>
 +<script src="/diller.js"></script><script src="/sayfa-metin.js"></script><script src="/ortak.js"></script><script src="/lock/lock.js"></script>
 +</body>
@@ -24425,7 +24425,7 @@ index 0000000..20ebd5d
 +if (sahipMi()) requestAnimationFrame(() => $('kurB').scrollIntoView());
 diff --git a/cmd/geth/tbweb/site/mining/index.html b/cmd/geth/tbweb/site/mining/index.html
 new file mode 100644
-index 0000000..45f2646
+index 0000000..9c83a77
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/mining/index.html
 @@ -0,0 +1,42 @@
@@ -24466,7 +24466,7 @@ index 0000000..45f2646
 +</main>
 +<footer><div class="en"><div class="altm"><a class="marka" href="/"><img src="/logo.png?b=96" alt="" width="32" height="32">TipBoxCoin</a>
 + <nav><a href="/#cuzdanlar" data-t="m1">Wallets</a><a href="/mining/" data-t="mk">Mining</a><a href="/tokenomics/" data-t="mt">Tokenomics</a><a href="/whitepaper/" data-t="mw">Whitepaper</a><a href="/explorer/" data-gezgin="" data-t="m5">Explorer</a><a href="/bridge/" data-t="kpKo" data-kopru hidden>Bridge</a><a href="/security/" data-t="gvH">Security review</a><a href="/faq/" data-t="m4">Questions</a></nav>
-+ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
++ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://t.me/tipbox_coin" target="_blank" rel="noopener">Telegram</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
 + <p data-t="dip">TIPX is a crypto asset, and its value can go up or down. This site gives no investment advice.</p></div></footer>
 +<script src="/diller.js"></script><script src="/sayfa-metin.js"></script><script src="/ortak.js"></script><script src="/mining/mining.js"></script>
 +</body>
@@ -50884,7 +50884,7 @@ HcmV?d00001
 
 diff --git a/cmd/geth/tbweb/site/security/index.html b/cmd/geth/tbweb/site/security/index.html
 new file mode 100644
-index 0000000..88793e7
+index 0000000..63d189d
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/security/index.html
 @@ -0,0 +1,267 @@
@@ -51150,7 +51150,7 @@ index 0000000..88793e7
 +</main>
 +<footer><div class="en"><div class="altm"><a class="marka" href="/"><img src="/logo.png?b=96" alt="" width="32" height="32">TipBoxCoin</a>
 + <nav><a href="/#cuzdanlar" data-t="m1">Wallets</a><a href="/mining/" data-t="mk">Mining</a><a href="/tokenomics/" data-t="mt">Tokenomics</a><a href="/whitepaper/" data-t="mw">Whitepaper</a><a href="/explorer/" data-gezgin="" data-t="m5">Explorer</a><a href="/bridge/" data-t="kpKo">Bridge</a><a href="/security/" data-t="gvH">Security review</a><a href="/faq/" data-t="m4">Questions</a></nav>
-+ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
++ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://t.me/tipbox_coin" target="_blank" rel="noopener">Telegram</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
 + <p data-t="dip">TIPX is a crypto asset, and its value can go up or down. This site gives no investment advice.</p></div></footer>
 +<script src="/diller.js"></script><script src="/sayfa-metin.js"></script><script src="/ortak.js"></script><script src="/security/security.js"></script>
 +</body>
@@ -51421,7 +51421,7 @@ index 0000000..3a16f1e
 +if (/Android|iPhone|iPad|Mobile/.test(navigator.userAgent)) { $('w1D').open = false; $('w2D').open = true; } // telefonda telefon anlatimi acik gelir
 diff --git a/cmd/geth/tbweb/site/tokenomics/index.html b/cmd/geth/tbweb/site/tokenomics/index.html
 new file mode 100644
-index 0000000..bd91f7e
+index 0000000..0db0ad4
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/tokenomics/index.html
 @@ -0,0 +1,43 @@
@@ -51463,7 +51463,7 @@ index 0000000..bd91f7e
 +</main>
 +<footer><div class="en"><div class="altm"><a class="marka" href="/"><img src="/logo.png?b=96" alt="" width="32" height="32">TipBoxCoin</a>
 + <nav><a href="/#cuzdanlar" data-t="m1">Wallets</a><a href="/mining/" data-t="mk">Mining</a><a href="/tokenomics/" data-t="mt">Tokenomics</a><a href="/whitepaper/" data-t="mw">Whitepaper</a><a href="/explorer/" data-gezgin="" data-t="m5">Explorer</a><a href="/bridge/" data-t="kpKo" data-kopru hidden>Bridge</a><a href="/security/" data-t="gvH">Security review</a><a href="/faq/" data-t="m4">Questions</a></nav>
-+ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
++ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://t.me/tipbox_coin" target="_blank" rel="noopener">Telegram</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
 + <p data-t="dip">TIPX is a crypto asset, and its value can go up or down. This site gives no investment advice.</p></div></footer>
 +<script src="/diller.js"></script><script src="/sayfa-metin.js"></script><script src="/ortak.js"></script><script src="/tokenomics/tokenomics.js"></script>
 +</body>
@@ -64850,7 +64850,7 @@ HcmV?d00001
 
 diff --git a/cmd/geth/tbweb/site/whitepaper/index.html b/cmd/geth/tbweb/site/whitepaper/index.html
 new file mode 100644
-index 0000000..5bc022f
+index 0000000..d4955ad
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/whitepaper/index.html
 @@ -0,0 +1,341 @@
@@ -65190,7 +65190,7 @@ index 0000000..5bc022f
 +</main>
 +<footer><div class="en"><div class="altm"><a class="marka" href="/"><img src="/logo.png?b=96" alt="" width="32" height="32">TipBoxCoin</a>
 + <nav><a href="/#cuzdanlar" data-t="m1">Wallets</a><a href="/mining/" data-t="mk">Mining</a><a href="/tokenomics/" data-t="mt">Tokenomics</a><a href="/whitepaper/" data-t="mw">Whitepaper</a><a href="/explorer/" data-gezgin="" data-t="m5">Explorer</a><a href="/bridge/" data-t="kpKo" data-kopru hidden>Bridge</a><a href="/security/" data-t="gvH">Security review</a><a href="/faq/" data-t="m4">Questions</a></nav>
-+ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
++ <p class="ilet"><span data-t="ilet">Contact</span> <a href="mailto:info@tipboxcoin.net">info@tipboxcoin.net</a> <a href="https://x.com/tipbox_coin" target="_blank" rel="noopener">X</a> <a href="https://t.me/tipbox_coin" target="_blank" rel="noopener">Telegram</a> <a href="https://www.instagram.com/tipboxcoin" target="_blank" rel="noopener">Instagram</a> <a href="https://github.com/boyut2000-blip/tipboxcoin" target="_blank" rel="noopener">GitHub</a> <a href="https://medium.com/@tipbox_coin" target="_blank" rel="noopener">Medium</a> <a href="https://submitpr.org/press-release/tipboxcoin-blockchain-splits-every-tip-equally" target="_blank" rel="noopener" data-t="basin">Press release</a></p></div>
 + <p data-t="dip">TIPX is a crypto asset, and its value can go up or down. This site gives no investment advice.</p></div></footer>
 +<script src="/diller.js"></script><script src="/sayfa-metin.js"></script><script src="/ortak.js"></script><script src="/whitepaper/whitepaper.js"></script>
 +</body>
