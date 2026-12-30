@@ -144,6 +144,195 @@ index 0000000..5f779f6
 +d = y('durum')
 +if d.get('dagitan'): # 15 gunluk odemelerin ag ucreti bu adresten cikar; birkac TIPX yeter
 +    print(f"    Ödeme cüzdanı {d['dagitan']}, bakiye {int(d.get('dagitanBakiye') or 0) / 10**18:.4f} TIPX")
+diff --git a/cmd/geth/arama_test.go b/cmd/geth/arama_test.go
+new file mode 100644
+index 0000000..810df1d
+--- /dev/null
++++ b/cmd/geth/arama_test.go
+@@ -0,0 +1,183 @@
++package main
++
++import (
++	"encoding/json"
++	"encoding/xml"
++	"html"
++	"net/http"
++	"net/http/httptest"
++	"regexp"
++	"strings"
++	"testing"
++)
++
++// Arama motorunun gordukleri: her dilin adresi, o dilde hazir metin, karsilikli dil baglantilari, harita ve izinler
++func TestAramaSayfalari(t *testing.T) {
++	y := (&panel{sinir: yeniSinir(), veri: t.TempDir()}).gezginYollari()
++	al := func(yol string) *httptest.ResponseRecorder {
++		k := httptest.NewRecorder()
++		y.ServeHTTP(k, httptest.NewRequest(http.MethodGet, yol, nil))
++		return k
++	}
++	bul := func(h, re string) []string {
++		var l []string
++		for _, m := range regexp.MustCompile(re).FindAllStringSubmatch(h, -1) {
++			l = append(l, m[1])
++		}
++		return l
++	}
++	diller, menu := siteDilleri()
++	if len(diller) != 11 || len(menu) != 11 || diller[0].kod != "tr" || diller[1].kod != "en" || menu[0] != (siteDil{"en", "English"}) || menu[8] != (siteDil{"tr", "Türkçe"}) {
++		t.Fatal(diller, menu)
++	}
++
++	// --- harita: her adres acilir, asil adresi kendisidir, esleri karsiliklidir
++	var harita struct {
++		Url []struct {
++			Loc  string `xml:"loc"`
++			Link []struct {
++				Dil   string `xml:"hreflang,attr"`
++				Adres string `xml:"href,attr"`
++			} `xml:"link"`
++		} `xml:"url"`
++	}
++	k := al("/sitemap.xml")
++	if err := xml.Unmarshal(k.Body.Bytes(), &harita); err != nil || k.Code != 200 || !strings.HasPrefix(k.Header().Get("Content-Type"), "application/xml") {
++		t.Fatal(err, k.Code, k.Header())
++	}
++	if len(harita.Url) != 5*11+2*2+3 {
++		t.Fatal("haritadaki adres sayisi", len(harita.Url))
++	}
++	basliklar, gorulen := map[string]bool{}, map[string]bool{}
++	for _, u := range harita.Url {
++		yol, ok := strings.CutPrefix(u.Loc, "https://tipboxcoin.net")
++		if !ok || gorulen[yol] {
++			t.Fatal("yabanci ya da yinelenen adres", u.Loc)
++		}
++		gorulen[yol] = true
++		k := al(yol)
++		h := k.Body.String()
++		if k.Code != 200 || k.Header().Get("X-Robots-Tag") != "" || strings.Contains(h, "noindex") || !strings.HasPrefix(k.Header().Get("Content-Type"), "text/html") {
++			t.Fatal(yol, k.Code, k.Header())
++		}
++		if c := bul(h, `<link rel="canonical" href="([^"]+)"`); len(c) != 1 || c[0] != u.Loc {
++			t.Fatal(yol, "asil adres", c)
++		}
++		if c := bul(h, `<meta property="og:url" content="([^"]+)"`); len(c) != 1 || c[0] != u.Loc {
++			t.Fatal(yol, "paylasim adresi", c)
++		}
++		ba, ac := bul(h, `<title>([^<]+)</title>`), bul(h, `<meta name="description" content="([^"]+)"`)
++		if len(ba) != 1 || len(ac) != 1 || len([]rune(ac[0])) < 25 || len([]rune(ac[0])) > 330 || strings.ContainsAny(ba[0]+ac[0], "{}") || basliklar[ac[0]] {
++			t.Fatal(yol, "baslik ya da aciklama", ba, ac)
++		}
++		basliklar[ac[0]] = true
++		if len(u.Link) == 0 { // uygulama sayfasi: tek adres
++			continue
++		}
++		dil := "en"
++		if m := aYolRe.FindStringSubmatch(yol); m != nil {
++			dil = m[1]
++		}
++		yon := map[bool]string{true: "rtl", false: "ltr"}[dil == "ar"]
++		if !strings.Contains(h, `<html lang="`+dil+`" dir="`+yon+`"`) {
++			t.Fatal(yol, "dil ya da yon")
++		}
++		var harflar, sayfadaki string
++		for _, l := range u.Link {
++			harflar += l.Dil + " " + l.Adres + "\n"
++		}
++		for _, m := range regexp.MustCompile(`<link rel="alternate" hreflang="([^"]+)" href="([^"]+)">`).FindAllStringSubmatch(h, -1) {
++			sayfadaki += m[1] + " " + m[2] + "\n"
++		}
++		if harflar != sayfadaki || !strings.Contains(harflar, dil+" "+u.Loc+"\n") || strings.Count(harflar, "x-default ") != 1 {
++			t.Fatal(yol, "dil baglantilari", harflar, sayfadaki)
++		}
++		// yazilarin hepsi o dilde
++		metin, no := siteMetinleri(h), -1
++		for i, d := range diller {
++			if d.kod == dil {
++				no = i
++			}
++		}
++		l := regexp.MustCompile(`data-t="([^"]+)"[^>]*>([^<]*)<`).FindAllStringSubmatch(h, -1)
++		if len(l) < 15 {
++			t.Fatal(yol, "yazi sayisi", len(l))
++		}
++		for _, m := range l {
++			b := metin[m[1]]
++			if len(b) != 11 || strings.Contains(m[2], "{") || !strings.Contains(b[no], "{") && html.UnescapeString(m[2]) != b[no] {
++				t.Fatalf("%s: %s: %q, beklenen %q", yol, m[1], m[2], b)
++			}
++		}
++		// ic baglantilar ayni dilde
++		for _, b := range regexp.MustCompile(`<a [^>]*>`).FindAllString(h, -1) {
++			r := bul(b, ` href="(/[^"#]*)`)
++			if len(r) == 0 {
++				continue
++			}
++			if d := bul(b, `hreflang="([^"]+)"`); len(d) > 0 {
++				if strings.Contains(b, "aria-current") != (d[0] == dil) || siteAdresi(strings.TrimPrefix(r[0], map[bool]string{true: "", false: "/" + d[0]}[d[0] == "en"]), d[0]) != r[0] {
++					t.Fatal(yol, "dil baglantisi", b)
++				}
++				continue
++			}
++			if a := siteAdresi(r[0], dil); a != "" && a != r[0] {
++				t.Fatal(yol, "baska dile giden baglanti", b)
++			}
++			if k := al(strings.SplitN(r[0], "?", 2)[0]); k.Code != 200 && !strings.HasPrefix(r[0], "/bahsis") {
++				t.Fatal(yol, "kirik baglanti", b, k.Code)
++			}
++		}
++		// makale: yalnizca kendi dilinde ve gorunur
++		if m := bul(h, `(<article [^>]*>)`); strings.Contains(yol, "whitepaper") || strings.Contains(yol, "security") {
++			if len(m) != 1 || !strings.Contains(m[0], `lang="`+dil+`"`) || strings.Contains(m[0], "hidden") || !strings.Contains(h, "-"+dil+`.pdf"`) {
++				t.Fatal(yol, m)
++			}
++		}
++		if strings.Contains(h, "ld+json") != (yol == "/") {
++			t.Fatal(yol, "kurum bilgisi")
++		}
++	}
++	if h := al("/").Body.String(); !strings.Contains(h, ">One tip.\nThe whole team.</h1>") { // yazidaki satir sonu
++		t.Fatal(bul(h, `<h1[^>]*>([^<]*)`))
++	}
++	var kimlik map[string]any
++	if err := json.Unmarshal([]byte(bul(al("/").Body.String(), `<script type="application/ld\+json">(.+?)</script>`)[0]), &kimlik); err != nil {
++		t.Fatal(err)
++	}
++
++	// --- yonlendirmeler: eski dil isareti, eksik bolu isareti, o dilde olmayan makale
++	for yol, hedef := range map[string]string{"/?dil=tr": "/tr/", "/mining/?dil=de": "/de/mining/", "/tr/?dil=ar": "/ar/", "/tr/lock/?dil=en": "/lock/?dil=en", "/tr": "/tr/", "/ja/bridge": "/ja/bridge/",
++		"/de/whitepaper/": "/whitepaper/", "/en/": "/?dil=en", "/en/mining/": "/mining/?dil=en"} {
++		if k := al(yol); k.Code != 301 && k.Code != 302 || k.Header().Get("Location") != hedef {
++			t.Fatal(yol, k.Code, k.Header().Get("Location"))
++		}
++	}
++	for yol, kod := range map[string]int{"/?dil=en": 200, "/?dil=xx": 200, "/?dil=/evil.example": 200, "/?dil=%2F%2Fevil.example": 200, "/whitepaper/?dil=de": 200, "/tr/?dil=tr": 200, "/site.css": 200, "/logo.png": 200, "/favicon.ico": 200, "/xx/": 404, "/tr/yok/": 404, "/en/yok": 404, "/tr/site.css": 404, "/yok": 404, "/tr//evil.example/": 301} {
++		if k := al(yol); k.Code != kod {
++			t.Fatal(yol, k.Code, k.Header().Get("Location"))
++		}
++	}
++
++	// --- izinler: sayfa cizilirken veri okunabilir, ama veri ve deneme agi sonuclara girmez
++	r := al("/robots.txt").Body.String()
++	if strings.Contains(r, "/api") || !strings.Contains(r, "Sitemap: https://tipboxcoin.net/sitemap.xml\n") || strings.Contains(r, "Disallow: /\n") {
++		t.Fatal(r)
++	}
++	for _, yol := range []string{"/api/ozet", "/api/usdt/ozet", "/usdt-test/"} {
++		if x := al(yol).Header().Get("X-Robots-Tag"); x != "noindex" {
++			t.Fatal(yol, x)
++		}
++	}
++	if b := al("/googlebd1b04a2b2a53822.html").Body.String(); b != "google-site-verification: googlebd1b04a2b2a53822.html" {
++		t.Fatal(b)
++	}
++	// tarayicidaki eski kopya: degismediyse 304, surum ya da sayfa degisince yeniden iner
++	e := al("/tr/").Header().Get("ETag")
++	q := httptest.NewRequest(http.MethodGet, "/tr/", nil)
++	q.Header.Set("If-None-Match", e)
++	w := httptest.NewRecorder()
++	if y.ServeHTTP(w, q); w.Code != 304 || !strings.Contains(e, tbSurum) {
++		t.Fatal(w.Code, e)
++	}
++}
 diff --git a/cmd/geth/dizin_test.go b/cmd/geth/dizin_test.go
 new file mode 100644
 index 0000000..c13b675
@@ -4556,7 +4745,7 @@ index e099755..1d8abb1 100644
  	utils.StartNode(ctx, stack, isConsole)
 diff --git a/cmd/geth/metin_test.go b/cmd/geth/metin_test.go
 new file mode 100644
-index 0000000..7918a9e
+index 0000000..cacda81
 --- /dev/null
 +++ b/cmd/geth/metin_test.go
 @@ -0,0 +1,60 @@
@@ -4572,7 +4761,7 @@ index 0000000..7918a9e
 +// Bir sayfanin betiklerinde metni olmayan anahtar ekranda ham adiyla gorunur ("gvH").
 +// Her sayfanin her anahtari, o sayfanin kendi yukledigi dosyalarda bulunmali.
 +func TestSayfaMetinleri(t *testing.T) {
-+	anahtar := regexp.MustCompile(`data-(?:t|tp|ta|baslik)="([^"]+)"`)
++	anahtar := regexp.MustCompile(`data-(?:t|tp|ta|baslik|aciklama)="([^"]+)"`)
 +	betik := regexp.MustCompile(`<script src="([^"?]+)`)
 +	cagri := regexp.MustCompile(`\b[tT]\('([A-Za-z0-9_]+)'[,)]`)
 +	metin := regexp.MustCompile(`(?m)(?:^\s*([A-Za-z0-9_]+): \[|\b([A-Za-z0-9_]+): METIN\.)`)
@@ -4622,7 +4811,7 @@ index 0000000..7918a9e
 +}
 diff --git a/cmd/geth/panel.go b/cmd/geth/panel.go
 new file mode 100644
-index 0000000..775d735
+index 0000000..a5a017f
 --- /dev/null
 +++ b/cmd/geth/panel.go
 @@ -0,0 +1,969 @@
@@ -4676,7 +4865,7 @@ index 0000000..775d735
 +	tbYeniYarilanma = 25_228_800       // blok; 5 saniyelik blokla yaklasik 4 yil
 +	tbDonem         = 40               // bu kadar yarilanmadan sonra odul biter
 +	tbIsaret        = "TipBoxCoin-RX2" // bu surumun ag kurallariyla kurulmus agin isareti
-+	tbSurum         = "4.4.3"
++	tbSurum         = "4.4.4"
 +)
 +
 +var (
@@ -5595,6 +5784,316 @@ index 0000000..775d735
 +	}
 +	p.dugumDurdur()
 +}
+diff --git a/cmd/geth/panel_arama.go b/cmd/geth/panel_arama.go
+new file mode 100644
+index 0000000..16c9560
+--- /dev/null
++++ b/cmd/geth/panel_arama.go
+@@ -0,0 +1,304 @@
++package main
++
++// Arama motorlari icin sayfalar. Sitenin yazilarini tarayicidaki betik cevirir; arama motoru ise her dilin kendi adresini ve
++// hazir metnini ister. Burada gomulu sayfalardan her dil icin bir sayfa uretilir: /tr/, /de/mining/ ... Ingilizcesi dilsiz
++// adrestedir. Cevirinin tek kaynagi, sayfanin zaten yukledigi metin dosyalaridir (diller.js, sayfa-metin.js ...).
++
++import (
++	"bytes"
++	"encoding/json"
++	"fmt"
++	"html"
++	"net/http"
++	"path"
++	"regexp"
++	"slices"
++	"strings"
++	"sync"
++	"time"
++)
++
++// siteSayfalari: kendi dil adresleri olan sayfalar. Dil listesi bossa butun diller; makaleler yalnizca iki dilde yazildi.
++var siteSayfalari = []struct {
++	yol    string
++	diller []string
++}{{"/", nil}, {"/mining/", nil}, {"/tokenomics/", nil}, {"/bridge/", nil}, {"/lock/", nil}, {"/whitepaper/", []string{"en", "tr"}}, {"/security/", []string{"en", "tr"}}}
++
++// siteTekler: uygulama sayfalari. Icerigi betik cizer, dil adreste gorunmez.
++var siteTekler = []string{"/bahsis/", "/usdt/", "/explorer/"}
++
++type siteDil struct{ kod, ad string }
++
++var (
++	aDilRe     = regexp.MustCompile(`\['([a-z]{2})', '([^']+)', '[^']+'\]`)
++	aSiraRe    = regexp.MustCompile(`(?m)^const SIRA = \[(.+)\];$`)
++	aMetinRe   = regexp.MustCompile(`(?m)^\s*([A-Za-z0-9_]+): \[(.+)\],?$`)
++	aYaziRe    = regexp.MustCompile(`'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"`)
++	aKacisRe   = regexp.MustCompile(`\\(.)`)
++	aBetikRe   = regexp.MustCompile(`<script src="(/[^"]+)"`)
++	aKokRe     = regexp.MustCompile(`<html lang="en" data-baslik="([A-Za-z0-9_]+)" data-aciklama="([A-Za-z0-9_]+)">`)
++	aMetinliRe = regexp.MustCompile(`(<[a-z0-9]+\b[^<>]*\bdata-t="([A-Za-z0-9_]+)"[^<>]*>)([^<]*)(</)`)
++	aDugmeRe   = regexp.MustCompile(`\{(ekle|bagla)\}`)
++	aBagRe     = regexp.MustCompile(`<a\b[^<>]*>`)
++	aHrefRe    = regexp.MustCompile(`\bhref="(/[^"#?]*)([^"]*)"`)
++	aHrefDilRe = regexp.MustCompile(`\bhreflang="([a-z]{2})"`)
++	aMakaleRe  = regexp.MustCompile(`(?s)<article class="en metin" id="[a-z]+-(en|tr)".*?</article>\n*`)
++	aYolRe     = regexp.MustCompile(`^/([a-z]{2})(/.*)?$`)
++)
++
++// siteDilleri: diller.js'teki diller ve menu sirasi (once Ingilizce)
++var siteDilleri = sync.OnceValues(func() (metinSirasi []siteDil, menuSirasi []siteDil) {
++	b, _ := tbweb.ReadFile("tbweb/site/diller.js")
++	ad := map[string]string{}
++	for _, m := range aDilRe.FindAllStringSubmatch(string(b), -1) {
++		metinSirasi, ad[m[1]] = append(metinSirasi, siteDil{m[1], m[2]}), m[2]
++	}
++	if m := aSiraRe.FindStringSubmatch(string(b)); m != nil {
++		for _, k := range siteYazilar(m[1]) {
++			menuSirasi = append(menuSirasi, siteDil{k, ad[k]})
++		}
++	}
++	return
++})
++
++// siteYazilar, bir betik dizisindeki tirnakli yazilari verir
++func siteYazilar(s string) (l []string) {
++	for _, m := range aYaziRe.FindAllStringSubmatch(s, -1) {
++		l = append(l, aKacisRe.ReplaceAllStringFunc(m[1]+m[2], func(x string) string {
++			if x == `\n` {
++				return "\n"
++			}
++			return x[1:]
++		}))
++	}
++	return
++}
++
++// siteMetinleri, bir sayfanin yukledigi betiklerdeki butun metinleri okur
++func siteMetinleri(sayfa string) map[string][]string {
++	y := map[string][]string{}
++	for _, b := range aBetikRe.FindAllStringSubmatch(sayfa, -1) {
++		v, _ := tbweb.ReadFile("tbweb/site" + path.Clean(b[1]))
++		for _, m := range aMetinRe.FindAllStringSubmatch(string(v), -1) {
++			y[m[1]] = siteYazilar(m[2])
++		}
++	}
++	return y
++}
++
++// siteAdresi: sayfanin o dildeki adresi; sayfa o dilde yoksa bos
++func siteAdresi(yol, dil string) string {
++	diller, _ := siteDilleri()
++	if !slices.ContainsFunc(diller, func(d siteDil) bool { return d.kod == dil }) { // dil adresten ya da istekten gelir
++		return ""
++	}
++	for _, s := range siteSayfalari {
++		if s.yol != yol || s.diller != nil && !slices.Contains(s.diller, dil) {
++			continue
++		}
++		if dil == "en" {
++			return yol
++		}
++		return "/" + dil + yol
++	}
++	return ""
++}
++
++// siteEsler: sayfanin butun dillerdeki adresleri, menu sirasiyla
++func siteEsler(yol string) (l [][2]string) {
++	_, menu := siteDilleri()
++	for _, d := range menu {
++		if a := siteAdresi(yol, d.kod); a != "" {
++			l = append(l, [2]string{d.kod, a})
++		}
++	}
++	return
++}
++
++// siteUretilen: adres -> hazir sayfa. Ilk istekte bir kez uretilir.
++var siteUretilen = sync.OnceValue(func() map[string][]byte {
++	y := map[string][]byte{}
++	for _, s := range siteSayfalari {
++		b, err := tbweb.ReadFile("tbweb/site" + s.yol + "index.html")
++		if err != nil {
++			continue
++		}
++		metin := siteMetinleri(string(b))
++		for _, e := range siteEsler(s.yol) {
++			y[e[1]] = []byte(siteCevir(string(b), metin, s.yol, e[0]))
++		}
++	}
++	return y
++})
++
++func siteCevir(h string, metin map[string][]string, yol, dil string) string {
++	diller, menu := siteDilleri()
++	no := slices.IndexFunc(diller, func(d siteDil) bool { return d.kod == dil })
++	var yaz func(k, yedek string) string
++	yaz = func(k, yedek string) string {
++		if l := metin[k]; no >= 0 && no < len(l) {
++			return aDugmeRe.ReplaceAllStringFunc(l[no], func(x string) string { return yaz(x[1:len(x)-1], "") })
++		}
++		return yedek
++	}
++	kok := aKokRe.FindStringSubmatch(h)
++	if kok == nil {
++		return h
++	}
++	baslik, aciklama, yon, adres := yaz(kok[1], ""), html.EscapeString(yaz(kok[2], "")), "ltr", siteAdresi(yol, dil)
++	if kok[1] != "baslik" { // ana sayfanin basligi zaten adla baslar
++		baslik += " · TipBoxCoin"
++	}
++	if dil == "ar" {
++		yon = "rtl"
++	}
++	h = strings.Replace(h, kok[0], fmt.Sprintf(`<html lang="%s" dir="%s" data-baslik="%s" data-aciklama="%s">`, dil, yon, kok[1], kok[2]), 1)
++	h = aMetinliRe.ReplaceAllStringFunc(h, func(x string) string {
++		m := aMetinliRe.FindStringSubmatch(x)
++		return m[1] + html.EscapeString(yaz(m[2], html.UnescapeString(m[3]))) + m[4]
++	})
++
++	// bas bolum: baslik, aciklama, bu sayfanin asil adresi ve oteki dilleri
++	koy := func(once, sonra string, deger string) {
++		if i := strings.Index(h, once); i >= 0 {
++			if j := strings.Index(h[i+len(once):], sonra); j >= 0 {
++				h = h[:i+len(once)] + deger + h[i+len(once)+j:]
++			}
++		}
++	}
++	koy("<title>", "</title>", html.EscapeString(baslik))
++	koy(`<meta name="description" content="`, `"`, aciklama)
++	koy(`<meta property="og:title" content="`, `"`, html.EscapeString(baslik))
++	koy(`<meta property="og:description" content="`, `"`, aciklama)
++	koy(`<meta property="og:url" content="`, `"`, kopruSite+adres)
++	var ek, alt strings.Builder
++	fmt.Fprintf(&ek, `<link rel="canonical" href="%s">`, kopruSite+adres)
++	for _, e := range siteEsler(yol) {
++		fmt.Fprintf(&ek, `<link rel="alternate" hreflang="%s" href="%s">`, e[0], kopruSite+e[1])
++		ad := menu[slices.IndexFunc(menu, func(d siteDil) bool { return d.kod == e[0] })].ad
++		fmt.Fprintf(&alt, `<a href="%s" hreflang="%s" lang="%s">%s</a>`, e[1], e[0], e[0], ad)
++	}
++	fmt.Fprintf(&ek, `<link rel="alternate" hreflang="x-default" href="%s">`, kopruSite+yol)
++	if adres == "/" {
++		ek.WriteString(siteKimligi())
++	}
++	h = strings.Replace(h, "</head>", ek.String()+"\n</head>", 1)
++	h = strings.Replace(h, `<p data-t="dip">`, `<nav class="diller" aria-label="Language">`+alt.String()+`</nav><p data-t="dip">`, 1)
++
++	// makale sayfalarinda yalnizca adresin dilindeki metin kalir
++	h = aMakaleRe.ReplaceAllStringFunc(h, func(x string) string {
++		if aMakaleRe.FindStringSubmatch(x)[1] != dil {
++			return ""
++		}
++		bas, son, _ := strings.Cut(x, ">")
++		return strings.Replace(bas, " hidden", "", 1) + ">" + son
++	})
++	if dil != "en" {
++		h = strings.ReplaceAll(h, `-en.pdf"`, `-`+dil+`.pdf"`)
++	}
++
++	// ic baglantilar ayni dilde kalir; dil degistiren baglantilar (hreflang) oldugu gibi durur
++	return aBagRe.ReplaceAllStringFunc(h, func(a string) string {
++		if m := aHrefDilRe.FindStringSubmatch(a); m != nil {
++			a = strings.Replace(a, ` aria-current="page"`, "", 1)
++			if m[1] == dil {
++				a = a[:len(a)-1] + ` aria-current="page">`
++			}
++			return a
++		}
++		return aHrefRe.ReplaceAllStringFunc(a, func(x string) string {
++			m := aHrefRe.FindStringSubmatch(x)
++			if y := siteAdresi(m[1], dil); y != "" {
++				return `href="` + y + m[2] + `"`
++			}
++			return x
++		})
++	})
++}
++
++// siteKimligi: sitenin adi, logosu ve hesaplari; arama motoru sonuc satirindaki ad ve logo icin okur
++func siteKimligi() string {
++	b, _ := json.Marshal(map[string]any{"@context": "https://schema.org", "@graph": []any{
++		map[string]any{"@type": "WebSite", "@id": kopruSite + "/#website", "name": "TipBoxCoin", "alternateName": []string{"TIPX", "tipboxcoin.net"}, "url": kopruSite + "/",
++			"publisher": map[string]string{"@id": kopruSite + "/#organization"}},
++		map[string]any{"@type": "Organization", "@id": kopruSite + "/#organization", "name": "TipBoxCoin", "url": kopruSite + "/", "logo": kopruSite + "/logo.png", "email": "info@tipboxcoin.net",
++			"sameAs": []string{"https://x.com/tipbox_coin", "https://www.instagram.com/tipboxcoin", "https://github.com/boyut2000-blip/tipboxcoin", "https://medium.com/@tipbox_coin"}}}})
++	return `<script type="application/ld+json">` + string(b) + `</script>`
++}
++
++// siteYolu: uretilen sayfalari kendi adreslerinde verir, geri kalan her sey gomulu dosyalardir
++func siteYolu(dosya http.Handler) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		sayfalar, yol, dil := siteUretilen(), r.URL.Path, "en"
++		git := func(hedef string, kod int) { http.Redirect(w, r, hedef, kod) }
++		if m := aYolRe.FindStringSubmatch(yol); m != nil {
++			if h := siteAdresi(strings.TrimSuffix(m[2], "/")+"/", "en"); m[1] == "en" && h != "" { // /en/ yok; Ingilizcesi dilsizdir
++				git(h+"?dil=en", http.StatusMovedPermanently)
++				return
++			}
++			if diller, _ := siteDilleri(); slices.ContainsFunc(diller, func(d siteDil) bool { return d.kod == m[1] }) {
++				dil, yol = m[1], m[2]
++			}
++		}
++		// eski "?dil=tr" baglantilari ve programin panelinden gelenler
++		if x := r.URL.Query().Get("dil"); x != "" && x != dil {
++			if h := siteAdresi(yol, x); h != "" {
++				if x == "en" { // Ingilizcenin adresi dilsizdir; secimi tarayici bu isaretten ogrenir
++					h += "?dil=en"
++				}
++				git(h, http.StatusMovedPermanently)
++				return
++			}
++		}
++		if b, ok := sayfalar[r.URL.Path]; ok {
++			w.Header().Set("Content-Type", "text/html; charset=utf-8")
++			w.Header().Set("Cache-Control", "no-cache")
++			w.Header().Set("ETag", `W/"`+tbSurum+"-"+webOzeti()+`"`)
++			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
++			return
++		}
++		if dil != "en" {
++			if h := siteAdresi(yol+"/", dil); h != "" { // /tr, /tr/mining
++				git(h, http.StatusMovedPermanently)
++			} else if h := siteAdresi(yol, "en"); h != "" { // bu dilde yazilmamis makale
++				git(h, http.StatusFound)
++			} else {
++				http.NotFound(w, r)
++			}
++			return
++		}
++		dosya.ServeHTTP(w, r)
++	}
++}
++
++// siteHaritasi: her sayfa, her dil. Google oteki dilleri buradan da ogrenir.
++func siteHaritasi(w http.ResponseWriter, r *http.Request) {
++	var b bytes.Buffer
++	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">` + "\n")
++	for _, s := range siteSayfalari {
++		var es strings.Builder
++		for _, e := range siteEsler(s.yol) {
++			fmt.Fprintf(&es, `<xhtml:link rel="alternate" hreflang="%s" href="%s"/>`, e[0], kopruSite+e[1])
++		}
++		fmt.Fprintf(&es, `<xhtml:link rel="alternate" hreflang="x-default" href="%s"/>`, kopruSite+s.yol)
++		for _, e := range siteEsler(s.yol) {
++			fmt.Fprintf(&b, "<url><loc>%s</loc>%s</url>\n", kopruSite+e[1], es.String())
++		}
++	}
++	for _, y := range siteTekler {
++		fmt.Fprintf(&b, "<url><loc>%s</loc></url>\n", kopruSite+y)
++	}
++	b.WriteString("</urlset>\n")
++	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
++	w.Header().Set("Cache-Control", "no-cache")
++	w.Write(b.Bytes())
++}
++
++// usdtSayfasi: havuz uygulamasinin USDT adresinde verilen hali; arama motoru iki sayfayi ayirt etsin
++var usdtSayfasi = sync.OnceValue(func() []byte {
++	b, _ := tbweb.ReadFile("tbweb/bahsis/index.html")
++	return []byte(strings.NewReplacer(
++		"<title>TipBoxCoin tips</title>", "<title>TipBoxCoin tips · USDT</title>",
++		"in TIPX, equally", "in USDT on BNB Smart Chain, equally",
++		kopruSite+"/bahsis/", kopruSite+"/usdt/").Replace(string(b)))
++})
 diff --git a/cmd/geth/panel_dil.go b/cmd/geth/panel_dil.go
 new file mode 100644
 index 0000000..248c581
@@ -6229,10 +6728,10 @@ index 0000000..971898c
 +const derinSinir = 8
 diff --git a/cmd/geth/panel_gezgin.go b/cmd/geth/panel_gezgin.go
 new file mode 100644
-index 0000000..3b467f2
+index 0000000..faeb223
 --- /dev/null
 +++ b/cmd/geth/panel_gezgin.go
-@@ -0,0 +1,691 @@
+@@ -0,0 +1,710 @@
 +package main
 +
 +// Ag gezgini (herkese acik) ve cuzdanlar icin RPC
@@ -6839,7 +7338,16 @@ index 0000000..3b467f2
 +// kisaYollar, bahsis sayfalarini "sayfa" adresinde sunar ve kare kodlardaki kisa adresleri oraya cevirir.
 +// Cuzdan uygulamalari baglantidaki # sonrasini atabildigi icin kisa adresler yol olarak yazilir.
 +func kisaYollar(m *http.ServeMux, on, sayfa string) {
-+	m.Handle(sayfa+"/", http.StripPrefix(sayfa, altDosyalar("bahsis")))
++	d := http.StripPrefix(sayfa, altDosyalar("bahsis"))
++	m.HandleFunc(sayfa+"/", func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Path == "/usdt/" {
++			w.Header().Set("Content-Type", "text/html; charset=utf-8")
++			w.Header().Set("Cache-Control", "no-cache")
++			w.Write(usdtSayfasi())
++			return
++		}
++		d.ServeHTTP(w, r)
++	})
 +	git := func(hedef string) http.HandlerFunc {
 +		return func(w http.ResponseWriter, r *http.Request) {
 +			http.Redirect(w, r, sayfa+"/#/"+hedef, http.StatusFound)
@@ -6879,7 +7387,8 @@ index 0000000..3b467f2
 +func (p *panel) gezginYollari() http.Handler {
 +	m := http.NewServeMux()
 +	site := altDosyalar("site")
-+	m.Handle("/", site)
++	m.HandleFunc("/", siteYolu(site))
++	m.HandleFunc("/sitemap.xml", siteHaritasi)
 +	for _, x := range []string{"en", "tr"} {
 +		m.HandleFunc("/whitepaper/TipBoxCoin-Whitepaper-"+x+".pdf", p.beyazKitap(site))
 +	}
@@ -6911,6 +7420,11 @@ index 0000000..3b467f2
 +	}
 +	m.HandleFunc("/indir/", p.indirYolu)
 +	m.HandleFunc("/logo.png", p.logo)
++	m.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
++		r = r.Clone(r.Context())
++		r.URL.RawQuery = "b=96"
++		p.logo(w, r)
++	})
 +	m.HandleFunc("/rpc", p.rpcYolu)
 +	m.HandleFunc("/rpc/", p.rpcYolu) // bazi cuzdanlar adresin sonuna / ekler
 +	m.HandleFunc("/api/", p.api)
@@ -6921,6 +7435,10 @@ index 0000000..3b467f2
 +			return
 +		}
 +		guvenliBasliklar(w)
++		// Arama motoru, sayfayi cizerken veriyi okuyabilir ama veri adresleri ile deneme agi sonuclara girmez
++		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/usdt-test/") {
++			w.Header().Set("X-Robots-Tag", "noindex")
++		}
 +		m.ServeHTTP(w, r)
 +	})
 +}
@@ -14670,15 +15188,17 @@ index 0000000..58dc8fa
 \ No newline at end of file
 diff --git a/cmd/geth/tbweb/bahsis/index.html b/cmd/geth/tbweb/bahsis/index.html
 new file mode 100644
-index 0000000..93dac8f
+index 0000000..55b512d
 --- /dev/null
 +++ b/cmd/geth/tbweb/bahsis/index.html
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,22 @@
 +<!DOCTYPE html>
-+<html lang="tr">
++<html lang="en">
 +<head>
 +<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-+<title>TipBoxCoin bahşiş</title>
++<title>TipBoxCoin tips</title>
++<meta name="description" content="Leave a tip in TIPX, equally shared by everyone on the team. Open a tip pool for your café or hotel and print its QR code.">
++<link rel="canonical" href="https://tipboxcoin.net/bahsis/"><meta property="og:title" content="TipBoxCoin tips"><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/bahsis/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
 +<link rel="icon" href="/logo.png?b=96"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="bahsis.css">
 +</head>
 +<body class="bahsis">
@@ -15317,16 +15837,17 @@ index 0000000..d1140f4
 +if (!window.TB_VERI) setInterval(() => { if (!document.hidden && !location.hash.slice(2)) { ciz(true); duyuru(); } }, 5000);
 diff --git a/cmd/geth/tbweb/gezgin/index.html b/cmd/geth/tbweb/gezgin/index.html
 new file mode 100644
-index 0000000..495894c
+index 0000000..855a05d
 --- /dev/null
 +++ b/cmd/geth/tbweb/gezgin/index.html
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,25 @@
 +<!DOCTYPE html>
 +<html lang="en">
 +<head>
 +<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 +<title>TipBoxCoin Explorer</title>
 +<meta name="description" content="Every block, transfer, token and tip pool on the TipBoxCoin network, live.">
++<link rel="canonical" href="https://tipboxcoin.net/explorer/"><meta property="og:title" content="TipBoxCoin Explorer"><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/explorer/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
 +<link rel="icon" href="/logo.png?b=96"><link rel="stylesheet" href="ortak.css"><link rel="stylesheet" href="gezgin.css">
 +</head>
 +<body>
@@ -21282,6 +21803,14 @@ TFSP*x006R*N)qK_h5`Qrs%tMv
 literal 0
 HcmV?d00001
 
+diff --git a/cmd/geth/tbweb/site/31ed304b80dda8af74dc72f9b0de6768.txt b/cmd/geth/tbweb/site/31ed304b80dda8af74dc72f9b0de6768.txt
+new file mode 100644
+index 0000000..b4e020e
+--- /dev/null
++++ b/cmd/geth/tbweb/site/31ed304b80dda8af74dc72f9b0de6768.txt
+@@ -0,0 +1 @@
++31ed304b80dda8af74dc72f9b0de6768
+\ No newline at end of file
 diff --git a/cmd/geth/tbweb/site/bridge/TipxBridge.sol b/cmd/geth/tbweb/site/bridge/TipxBridge.sol
 new file mode 100644
 index 0000000..59ea13a
@@ -21645,7 +22174,7 @@ index 0000000..59ea13a
 +}
 diff --git a/cmd/geth/tbweb/site/bridge/bridge.js b/cmd/geth/tbweb/site/bridge/bridge.js
 new file mode 100644
-index 0000000..dc22cad
+index 0000000..a259624
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/bridge/bridge.js
 @@ -0,0 +1,190 @@
@@ -21704,7 +22233,7 @@ index 0000000..dc22cad
 +  telCiz();
 +}
 +function telCiz() { // telefonda, cuzdan uygulamasinin kendi tarayicisinda acmak icin
-+  const g = KOK.startsWith('https://') && /Android|iPhone|iPad/i.test(navigator.userAgent) && !bulunan.size && !window.ethereum, u = KOK + '/bridge/'; $('kpTel').hidden = !g;
++  const g = KOK.startsWith('https://') && /Android|iPhone|iPad/i.test(navigator.userAgent) && !bulunan.size && !window.ethereum, u = KOK + location.pathname; $('kpTel').hidden = !g;
 +  if (g) $('kpTel').replaceChildren(t('acU'), el('br'), el('a', { href: 'https://link.metamask.io/dapp/' + u.slice(8) }, 'MetaMask'), ' · ', el('a', { href: 'https://link.trustwallet.com/open_url?coin_id=60&url=' + encodeURIComponent(u) }, 'Trust Wallet'));
 +}
 +function listeCiz() {
@@ -21849,17 +22378,17 @@ index 0000000..0d64634
 \ No newline at end of file
 diff --git a/cmd/geth/tbweb/site/bridge/index.html b/cmd/geth/tbweb/site/bridge/index.html
 new file mode 100644
-index 0000000..5809c6d
+index 0000000..6f01f8b
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/bridge/index.html
 @@ -0,0 +1,48 @@
 +<!DOCTYPE html>
-+<html lang="en" data-baslik="kpH">
++<html lang="en" data-baslik="kpH" data-aciklama="acKp">
 +<head>
 +<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 +<title>Bridge to BNB Smart Chain · TipBoxCoin</title>
-+<meta name="description" content="Move TIPX between the TipBoxCoin network and BNB Smart Chain.">
-+<meta property="og:title" content="Bridge to BNB Smart Chain · TipBoxCoin"><meta property="og:description" content="Move TIPX between the TipBoxCoin network and BNB Smart Chain."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/bridge/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
++<meta name="description" content="Move TIPX between the TipBoxCoin network and BNB Smart Chain. It takes about ten minutes, and the bridge charges no fee.">
++<meta property="og:title" content="Bridge to BNB Smart Chain · TipBoxCoin"><meta property="og:description" content="Move TIPX between the TipBoxCoin network and BNB Smart Chain. It takes about ten minutes, and the bridge charges no fee."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/bridge/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
 +<meta name="theme-color" content="#24252c"><link rel="icon" href="/logo.png?b=96"><link rel="stylesheet" href="/site.css">
 +</head>
 +<body class="ic">
@@ -22167,20 +22696,27 @@ index 0000000..601834d
 +  ana: ['Ana sayfa', 'Home', 'Startseite', 'Inicio', 'Accueil', 'Главная', 'الصفحة الرئيسية', '首页', 'Início', 'ホーム', '홈'],
 +  agAcil: ['Ağ henüz açılmadı. Canlı sayılar açılışla birlikte burada görünecek.', 'The network has not opened yet. Live numbers will appear here once it does.', 'Das Netzwerk ist noch nicht gestartet. Live-Zahlen erscheinen hier nach dem Start.', 'La red aún no se ha abierto. Las cifras en vivo aparecerán aquí cuando se abra.', 'Le réseau n’est pas encore ouvert. Les chiffres en direct apparaîtront ici à son ouverture.', 'Сеть ещё не открыта. Живые данные появятся здесь после запуска.', 'لم تُفتح الشبكة بعد. ستظهر الأرقام المباشرة هنا عند افتتاحها.', '网络尚未开放。开放后将在此显示实时数据。', 'A rede ainda não foi aberta. Os números ao vivo aparecerão aqui após a abertura.', 'ネットワークはまだ公開されていません。公開後、ここに最新の数値が表示されます。', '네트워크가 아직 열리지 않았습니다. 열리면 여기에 실시간 수치가 표시됩니다.']
 +};
+diff --git a/cmd/geth/tbweb/site/googlebd1b04a2b2a53822.html b/cmd/geth/tbweb/site/googlebd1b04a2b2a53822.html
+new file mode 100644
+index 0000000..a32294e
+--- /dev/null
++++ b/cmd/geth/tbweb/site/googlebd1b04a2b2a53822.html
+@@ -0,0 +1 @@
++google-site-verification: googlebd1b04a2b2a53822.html
+\ No newline at end of file
 diff --git a/cmd/geth/tbweb/site/index.html b/cmd/geth/tbweb/site/index.html
 new file mode 100644
-index 0000000..5c4715e
+index 0000000..43c1d71
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/index.html
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,101 @@
 +<!DOCTYPE html>
-+<html lang="en" data-baslik="baslik">
++<html lang="en" data-baslik="baslik" data-aciklama="alt">
 +<head>
 +<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 +<title>TipBoxCoin: One tip. The whole team.</title>
 +<meta name="description" content="The waiter, the dishwasher and the gardener get the same share. Tips are given in TIPX or USDT, collected in a pool and paid straight to wallets every 15 days.">
 +<meta property="og:title" content="TipBoxCoin: One tip. The whole team."><meta property="og:description" content="The waiter, the dishwasher and the gardener get the same share. Tips are given in TIPX or USDT, collected in a pool and paid straight to wallets every 15 days."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
-+<link rel="alternate" hreflang="en" href="https://tipboxcoin.net/"><link rel="alternate" hreflang="pt" href="https://tipboxcoin.net/?dil=pt"><link rel="alternate" hreflang="ja" href="https://tipboxcoin.net/?dil=ja"><link rel="alternate" hreflang="ko" href="https://tipboxcoin.net/?dil=ko"><link rel="alternate" hreflang="es" href="https://tipboxcoin.net/?dil=es"><link rel="alternate" hreflang="zh" href="https://tipboxcoin.net/?dil=zh"><link rel="alternate" hreflang="de" href="https://tipboxcoin.net/?dil=de"><link rel="alternate" hreflang="ru" href="https://tipboxcoin.net/?dil=ru"><link rel="alternate" hreflang="tr" href="https://tipboxcoin.net/?dil=tr"><link rel="alternate" hreflang="fr" href="https://tipboxcoin.net/?dil=fr"><link rel="alternate" hreflang="ar" href="https://tipboxcoin.net/?dil=ar"><link rel="alternate" hreflang="x-default" href="https://tipboxcoin.net/">
 +<meta name="theme-color" content="#24252c"><link rel="icon" href="/logo.png?b=96"><link rel="stylesheet" href="/site.css">
 +</head>
 +<body>
@@ -22374,17 +22910,17 @@ index 0000000..ef6cb68
 \ No newline at end of file
 diff --git a/cmd/geth/tbweb/site/lock/index.html b/cmd/geth/tbweb/site/lock/index.html
 new file mode 100644
-index 0000000..fb13849
+index 0000000..d5a15b6
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/lock/index.html
 @@ -0,0 +1,39 @@
 +<!DOCTYPE html>
-+<html lang="en" data-baslik="klH">
++<html lang="en" data-baslik="klH" data-aciklama="acKl">
 +<head>
 +<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 +<title>Project reserve lock · TipBoxCoin</title>
-+<meta name="description" content="The project reserve of TIPX and the contract that opens it one tenth a year.">
-+<meta property="og:title" content="Project reserve lock · TipBoxCoin"><meta property="og:description" content="The project reserve of TIPX and the contract that opens it one tenth a year."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/lock/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
++<meta name="description" content="20 million TIPX of the project are locked in a contract. One tenth opens each year. See the dates, the address and every withdrawal.">
++<meta property="og:title" content="Project reserve lock · TipBoxCoin"><meta property="og:description" content="20 million TIPX of the project are locked in a contract. One tenth opens each year. See the dates, the address and every withdrawal."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/lock/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
 +<meta name="theme-color" content="#24252c"><link rel="icon" href="/logo.png?b=96"><link rel="stylesheet" href="/site.css">
 +</head>
 +<body class="ic">
@@ -22573,12 +23109,12 @@ index 0000000..07d794b
 +if (sahipMi()) requestAnimationFrame(() => $('kurB').scrollIntoView());
 diff --git a/cmd/geth/tbweb/site/mining/index.html b/cmd/geth/tbweb/site/mining/index.html
 new file mode 100644
-index 0000000..dca74d4
+index 0000000..3d8c3ce
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/mining/index.html
 @@ -0,0 +1,42 @@
 +<!DOCTYPE html>
-+<html lang="en" data-baslik="kzH">
++<html lang="en" data-baslik="kzH" data-aciklama="zA">
 +<head>
 +<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 +<title>How mining works · TipBoxCoin</title>
@@ -26285,20 +26821,26 @@ HcmV?d00001
 
 diff --git a/cmd/geth/tbweb/site/ortak.js b/cmd/geth/tbweb/site/ortak.js
 new file mode 100644
-index 0000000..1641574
+index 0000000..47d5f4e
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/ortak.js
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,71 @@
 +'use strict';
 +// Sitenin butun sayfalarinda ortak: dil, metinler, ust menu, indirme dugmeleri.
-+// Site Ingilizce acilir; ziyaretcinin tarayicisi baska bir dildeyse ustte o dil onerilir.
++// Her dilin kendi adresi var (/tr/, /de/mining/ ...; panel_arama.go uretir), Ingilizcesi dilsiz adrestedir. Adres dilsizse once
++// kayitli dile bakilir; o da yoksa site Ingilizce acilir ve tarayicinin dili ustte onerilir.
 +const $ = i => document.getElementById(i);
 +const ONIZ = window.TB_ONIZ, KOK = ONIZ ? 'https://tipboxcoin.net' : location.origin, GEZGIN = ONIZ ? ONIZ.gezgin : '/explorer/';
 +const oku = k => { try { return localStorage.getItem(k); } catch { return null; } };
 +const yaz = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 +const kodlar = DILLER.map(x => x[0]);
 +{ const d = new URLSearchParams(location.search).get('dil'); if (kodlar.includes(d)) { yaz('dil', d); if (!ONIZ) history.replaceState(null, '', location.pathname + location.hash); } } // programin panelinden gelen dil
-+let dil = kodlar.includes(oku('dil')) ? oku('dil') : 'en';
++const ADRES = {}; for (const l of document.querySelectorAll('link[hreflang]')) if (l.hreflang !== 'x-default') ADRES[l.hreflang] = new URL(l.href).pathname; // bu sayfanin dillerdeki adresleri
++const yolDil = kodlar.find(k => location.pathname.startsWith(`/${k}/`));
++if (yolDil && !oku('dil')) yaz('dil', yolDil); // havuz ve gezgin sayfalari da bu dilde acilsin
++let dil = yolDil || (kodlar.includes(oku('dil')) ? oku('dil') : 'en');
++if (!yolDil && dil !== 'en' && ADRES[dil]) location.replace(ADRES[dil] + location.hash);
++document.addEventListener('click', e => { const a = e.target.closest?.('a[hreflang]'); if (a) yaz('dil', a.hreflang); }); // dil baglantisi da bir secimdir
 +const T = (k, x, d) => (METIN[k]?.[kodlar.indexOf(d)] ?? k).replace('{x}', () => x).replace(/\{(ekle|bagla)\}/g, (_, b) => T(b, '', d)); // {ekle}: dugmenin o dildeki adi
 +const t = (k, x) => T(k, x, dil);
 +const yer = () => DILLER[kodlar.indexOf(dil)][2];
@@ -26320,7 +26862,10 @@ index 0000000..1641574
 +  $('dil').value = dil; oner();
 +  for (const f of CIZ) f();
 +}
-+function dilSec(d) { dil = d; yaz('dil', d); ciz(); }
++function dilSec(d) {
++  yaz('dil', d); const y = ADRES[d] || ADRES.en;
++  if (y && y !== location.pathname) location.href = y + (d === 'en' ? '?dil=en' : '') + location.hash; else { dil = d; ciz(); }
++}
 +for (const k of SIRA) $('dil').append(el('option', { value: k, lang: k }, DILLER[kodlar.indexOf(k)][1]));
 +$('dil').onchange = e => dilSec(e.target.value);
 +
@@ -28656,22 +29201,21 @@ index 0000000..df13f82
 +}));
 diff --git a/cmd/geth/tbweb/site/robots.txt b/cmd/geth/tbweb/site/robots.txt
 new file mode 100644
-index 0000000..cbef6d8
+index 0000000..d4db6c6
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/robots.txt
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,5 @@
 +User-agent: *
-+Disallow: /api/
 +Disallow: /rpc
 +Disallow: /katil/
 +Disallow: /indir/
 +Sitemap: https://tipboxcoin.net/sitemap.xml
 diff --git a/cmd/geth/tbweb/site/sayfa-metin.js b/cmd/geth/tbweb/site/sayfa-metin.js
 new file mode 100644
-index 0000000..3b6388c
+index 0000000..946a63e
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/sayfa-metin.js
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,138 @@
 +'use strict';
 +// Kazim, tokenomi ve whitepaper sayfalarinin metinleri. Sira diller.js ile aynidir.
 +Object.assign(METIN, {
@@ -28803,6 +29347,12 @@ index 0000000..3b6388c
 +  gv4: ['Düşük riskli bulgu', 'Low-risk findings', 'Befunde mit geringem Risiko', 'Hallazgos de riesgo bajo', 'Constats à risque faible', 'Замечания низкого риска', 'ملاحظات منخفضة الخطورة', '低风险问题', 'Achados de risco baixo', '低リスクの指摘', '저위험 문제'],
 +  gvK: ['Güvenlik', 'Security', 'Sicherheit', 'Seguridad', 'Sécurité', 'Безопасность', 'الأمان', '安全', 'Segurança', 'セキュリティ', '보안'],
 +  gvO: ['Kendi incelememizin raporu', 'Report of our own review', 'Bericht unserer eigenen Prüfung', 'Informe de nuestra propia revisión', 'Rapport de notre propre revue', 'Отчёт о нашей собственной проверке', 'تقرير مراجعتنا الذاتية', '我们自查的报告', 'Relatório da nossa própria revisão', '自主点検の報告書', '자체 검토 보고서'],
++  // arama sonuclarinda gorunen sayfa aciklamalari
++  acTk: ['En fazla 100 milyon TIPX olur. %80’i kazımla dağılır, %20’si kilitli proje payıdır. Blok ödülü yaklaşık dört yılda bir yarıya iner.', 'There can be at most 100 million TIPX. Mining distributes 80%, and 20% is the locked project reserve. The block reward halves about every four years.', 'Es gibt höchstens 100 Millionen TIPX. 80 % werden durch Mining verteilt, 20 % sind die gesperrte Projektreserve. Die Blockbelohnung halbiert sich etwa alle vier Jahre.', 'Habrá como máximo 100 millones de TIPX. El 80 % se reparte con la minería y el 20 % es la reserva bloqueada del proyecto. La recompensa se reduce a la mitad cada cuatro años, aproximadamente.', 'Il n’y aura jamais plus de 100 millions de TIPX. 80 % sont distribués par le minage, 20 % forment la réserve verrouillée du projet. La récompense est divisée par deux environ tous les quatre ans.', 'Всего может быть не больше 100 миллионов TIPX. 80 % распределяет майнинг, 20 % составляет заблокированный резерв проекта. Награда за блок уменьшается вдвое примерно раз в четыре года.', 'لن يتجاوز عدد TIPX مئة مليون. يوزّع التعدين 80% منها، و20% احتياطي مقفل للمشروع. وتنخفض مكافأة الكتلة إلى النصف كل أربع سنوات تقريبًا.', 'TIPX 总量最多 1 亿枚。80% 通过挖矿分配，20% 为锁定的项目储备。区块奖励约每四年减半一次。', 'Haverá no máximo 100 milhões de TIPX. A mineração distribui 80%, e 20% são a reserva travada do projeto. A recompensa por bloco cai pela metade a cada quatro anos, aproximadamente.', 'TIPXの上限は1億枚です。80%はマイニングで配分され、20%はロックされたプロジェクト準備金です。ブロック報酬は約4年ごとに半減します。', 'TIPX는 최대 1억 개입니다. 80%는 채굴로 배분되고 20%는 잠긴 프로젝트 준비금입니다. 블록 보상은 약 4년마다 절반으로 줄어듭니다.'],
++  acKl: ['Projenin 20 milyon TIPX’i bir kontratta kilitli. Her yıl onda biri açılır. Tarihler, adres ve çekimler bu sayfada.', '20 million TIPX of the project are locked in a contract. One tenth opens each year. See the dates, the address and every withdrawal.', '20 Millionen TIPX des Projekts sind in einem Vertrag gesperrt. Jedes Jahr wird ein Zehntel frei. Hier stehen Termine, Adresse und Auszahlungen.', '20 millones de TIPX del proyecto están bloqueados en un contrato. Cada año se libera una décima parte. Aquí ves fechas, dirección y retiros.', '20 millions de TIPX du projet sont verrouillés dans un contrat. Un dixième se libère chaque année. Dates, adresse et retraits sur cette page.', '20 миллионов TIPX проекта заблокированы в контракте. Каждый год открывается одна десятая. Здесь даты, адрес и все выводы.', '20 مليون TIPX من احتياطي المشروع مقفلة في عقد، ويُفتح عُشرها كل عام. هنا المواعيد والعنوان وعمليات السحب.', '项目的 2000 万 TIPX 锁定在合约中，每年解锁十分之一。本页列出日期、地址和每次提取记录。', '20 milhões de TIPX do projeto estão travados em um contrato. A cada ano, um décimo é liberado. Veja as datas, o endereço e os saques.', 'プロジェクトの2,000万TIPXはコントラクトでロックされ、毎年10分の1ずつ解除されます。日程、アドレス、引き出しの記録を確認できます。', '프로젝트의 2천만 TIPX가 계약에 잠겨 있고 매년 10분의 1씩 풀립니다. 날짜, 주소, 인출 내역을 확인하세요.'],
++  acKp: ['TIPX’i TipBoxCoin ağı ile BNB Smart Chain arasında taşı. Yaklaşık on dakika sürer, köprü ücret almaz.', 'Move TIPX between the TipBoxCoin network and BNB Smart Chain. It takes about ten minutes, and the bridge charges no fee.', 'Übertrage TIPX zwischen dem TipBoxCoin-Netzwerk und der BNB Smart Chain. Es dauert etwa zehn Minuten, die Brücke berechnet keine Gebühr.', 'Mueve TIPX entre la red TipBoxCoin y BNB Smart Chain. Tarda unos diez minutos y el puente no cobra comisión.', 'Déplacez vos TIPX entre le réseau TipBoxCoin et BNB Smart Chain. Comptez environ dix minutes ; le pont ne prend aucuns frais.', 'Переводите TIPX между сетью TipBoxCoin и BNB Smart Chain. Это занимает около десяти минут, мост не берёт комиссию.', 'انقل TIPX بين شبكة TipBoxCoin وBNB Smart Chain. يستغرق ذلك نحو عشر دقائق، ولا يتقاضى الجسر أي رسوم.', '在 TipBoxCoin 网络与 BNB Smart Chain 之间转移 TIPX。约需十分钟，跨链桥不收取费用。', 'Mova TIPX entre a rede TipBoxCoin e a BNB Smart Chain. Leva cerca de dez minutos, e a ponte não cobra taxa.', 'TipBoxCoinネットワークとBNB Smart Chainの間でTIPXを移動できます。所要時間は約10分、ブリッジの手数料はありません。', 'TipBoxCoin 네트워크와 BNB Smart Chain 사이에서 TIPX를 옮기세요. 약 10분 걸리며 브리지 수수료는 없습니다.'],
++  acWp: ['TipBoxCoin whitepaper: TIPX ve USDT ile eşit bahşiş, ağ, kazım, köprü, tokenomi, yol haritası ve riskler.', 'The TipBoxCoin whitepaper: equal tips in TIPX and USDT, the network, mining, the bridge, tokenomics, roadmap and risks.', 'Das Whitepaper von TipBoxCoin: gleiche Trinkgelder in TIPX und USDT, Netzwerk, Mining, Brücke, Tokenomics, Fahrplan und Risiken.', 'El whitepaper de TipBoxCoin: propinas iguales en TIPX y USDT, red, minería, puente, tokenomics, hoja de ruta y riesgos.', 'Le livre blanc de TipBoxCoin : pourboires égaux en TIPX et USDT, réseau, minage, pont, tokenomics, feuille de route et risques.', 'Whitepaper TipBoxCoin: равные чаевые в TIPX и USDT, сеть, майнинг, мост, токеномика, план развития и риски.', 'الورقة البيضاء لـ TipBoxCoin: إكراميات متساوية بعملتي TIPX وUSDT، والشبكة والتعدين والجسر واقتصاد العملة وخارطة الطريق والمخاطر.', 'TipBoxCoin 白皮书：TIPX 和 USDT 平分小费、网络、挖矿、跨链桥、代币经济、路线图与风险。', 'O whitepaper do TipBoxCoin: gorjetas iguais em TIPX e USDT, rede, mineração, ponte, tokenomics, roteiro e riscos.', 'TipBoxCoinのホワイトペーパー：TIPXとUSDTの均等なチップ、ネットワーク、マイニング、ブリッジ、トークノミクス、ロードマップ、リスク。', 'TipBoxCoin 백서: TIPX와 USDT로 똑같이 나누는 팁, 네트워크, 채굴, 브리지, 토크노믹스, 로드맵, 위험.'],
++  acGv: ['Projenin TipBoxCoin kontratlarını kendi incelemesi, açık kalan bütün noktalarla birlikte. Bağımsız denetim değildir.', 'The project’s own review of the TipBoxCoin contracts, with every open point. It is not an independent audit.', 'Die eigene Prüfung der TipBoxCoin-Verträge durch das Projekt, mit allen offenen Punkten. Es ist kein unabhängiges Audit.', 'La revisión propia de los contratos de TipBoxCoin, con todos los puntos abiertos. No es una auditoría independiente.', 'La revue des contrats TipBoxCoin par le projet lui-même, avec tous les points ouverts. Ce n’est pas un audit indépendant.', 'Собственная проверка контрактов TipBoxCoin со всеми открытыми вопросами. Это не независимый аудит.', 'مراجعة المشروع نفسه لعقود TipBoxCoin مع كل النقاط المفتوحة. وهي ليست تدقيقًا مستقلًا.', '项目方对 TipBoxCoin 合约的自查，列出所有未解决的问题。这不是独立审计。', 'A revisão dos contratos do TipBoxCoin feita pelo próprio projeto, com todos os pontos em aberto. Não é uma auditoria independente.', 'プロジェクト自身によるTipBoxCoinコントラクトの確認結果です。未解決の点もすべて記載しています。独立監査ではありません。', '프로젝트가 직접 점검한 TipBoxCoin 계약 검토이며 남은 문제를 모두 담았습니다. 독립 감사가 아닙니다.'],
 +});
 diff --git a/cmd/geth/tbweb/site/security/TipBoxCoin-Security-Review-en.pdf b/cmd/geth/tbweb/site/security/TipBoxCoin-Security-Review-en.pdf
 new file mode 100644
@@ -49010,17 +49560,17 @@ HcmV?d00001
 
 diff --git a/cmd/geth/tbweb/site/security/index.html b/cmd/geth/tbweb/site/security/index.html
 new file mode 100644
-index 0000000..cfdabc4
+index 0000000..96531a9
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/security/index.html
 @@ -0,0 +1,267 @@
 +<!DOCTYPE html>
-+<html lang="en" data-baslik="gvH">
++<html lang="en" data-baslik="gvH" data-aciklama="acGv">
 +<head>
 +<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 +<title>Security review · TipBoxCoin</title>
-+<meta name="description" content="The project’s own review of its contracts. Not an independent audit.">
-+<meta property="og:title" content="Security review · TipBoxCoin"><meta property="og:description" content="The project’s own review of its contracts. Not an independent audit."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/security/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
++<meta name="description" content="The project’s own review of the TipBoxCoin contracts, with every open point. It is not an independent audit.">
++<meta property="og:title" content="Security review · TipBoxCoin"><meta property="og:description" content="The project’s own review of the TipBoxCoin contracts, with every open point. It is not an independent audit."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/security/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
 +<meta name="theme-color" content="#24252c"><link rel="icon" href="/logo.png?b=96"><link rel="stylesheet" href="/site.css">
 +</head>
 +<body class="ic wp">
@@ -49034,7 +49584,7 @@ index 0000000..cfdabc4
 +<section class="kahraman dar"><div class="en"><h1 data-t="gvH">Security review</h1><p data-t="gvA">We reviewed our own contracts. This is not an independent audit.</p>
 + <dl class="kutucuk koyuk"><div><dt data-t="gv1">Critical findings</dt><dd>0</dd></div><div><dt data-t="gv2">High-risk findings</dt><dd>0</dd></div><div><dt data-t="gv3">Medium-risk findings</dt><dd>3</dd></div><div><dt data-t="gv4">Low-risk findings</dt><dd>6</dd></div></dl>
 + <p class="kucukA" data-t="gvY">The report is available in English and Turkish.</p>
-+ <div class="dugmeler"><a class="dg" id="gvP" href="/security/TipBoxCoin-Security-Review-en.pdf" download data-t="wpI">Download PDF</a><div class="wpd" role="group" aria-label="Language"><button type="button" data-gv="en" lang="en" aria-pressed="true">English</button><button type="button" data-gv="tr" lang="tr" aria-pressed="false">Türkçe</button></div></div></div></section>
++ <div class="dugmeler"><a class="dg" id="gvP" href="/security/TipBoxCoin-Security-Review-en.pdf" download data-t="wpI">Download PDF</a><div class="wpd" role="group" aria-label="Language"><a href="/security/" hreflang="en" lang="en" aria-current="page">English</a><a href="/tr/security/" hreflang="tr" lang="tr">Türkçe</a></div></div></div></section>
 +
 +<article class="en metin" id="gv-en" lang="en" dir="ltr">
 +<header class="kapak"><img src="/logo.png?b=320" alt="" width="120" height="120"><div><p class="kbas1">TipBoxCoin (TIPX)</p><p class="kbas2">Security review of the TipBoxCoin contracts</p><p class="kbas3">Version 1.1 · 29 December 2026</p></div></header>
@@ -49283,26 +49833,22 @@ index 0000000..cfdabc4
 +</html>
 diff --git a/cmd/geth/tbweb/site/security/security.js b/cmd/geth/tbweb/site/security/security.js
 new file mode 100644
-index 0000000..2bf50bc
+index 0000000..73d4634
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/security/security.js
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,9 @@
 +'use strict';
-+// Rapor Ingilizce ve Turkce; site hangi dilde acilirsa acilsin digerine dugme ile gecilir
-+let gv = '';
-+function gvSec(d) {
-+  for (const x of ['en', 'tr']) $('gv-' + x).hidden = x !== d;
-+  for (const b of document.querySelectorAll('[data-gv]')) b.setAttribute('aria-pressed', b.dataset.gv === d);
++// Rapor Ingilizce ve Turkce, her birinin kendi adresi var; sunucu yalnizca adresin dilindeki metni gonderir
++CIZ.push(() => {
++  const d = $('gv-tr') && (dil === 'tr' || !$('gv-en')) ? 'tr' : 'en';
++  for (const x of ['en', 'tr']) if ($('gv-' + x)) $('gv-' + x).hidden = x !== d;
 +  $('gvP').href = `/security/TipBoxCoin-Security-Review-${d}.pdf`;
-+}
-+for (const b of document.querySelectorAll('[data-gv]')) b.onclick = () => gvSec(gv = b.dataset.gv);
-+CIZ.push(() => gvSec(gv || (dil === 'tr' ? 'tr' : 'en')));
-+$('dil').addEventListener('change', () => { gv = ''; ciz(); });
++});
 +ciz();
 +if (/^#[ml]-\d$/.test(location.hash)) requestAnimationFrame(() => document.querySelector(`article:not([hidden]) ${location.hash}`)?.scrollIntoView());
 diff --git a/cmd/geth/tbweb/site/site.css b/cmd/geth/tbweb/site/site.css
 new file mode 100644
-index 0000000..8971b83
+index 0000000..92b6cd4
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/site.css
 @@ -0,0 +1,107 @@
@@ -49355,7 +49901,7 @@ index 0000000..8971b83
 +details{border-top:1px solid var(--cizgi)}details:last-child{border-bottom:1px solid var(--cizgi)}summary{font-weight:650;font-size:19px;padding:18px 0;cursor:pointer}summary{list-style:none;display:flex;justify-content:space-between;gap:16px}summary::-webkit-details-marker{display:none}summary::after{content:"+";font-size:25px;line-height:1;font-weight:400;color:var(--link)}[open]>summary::after{content:"−"}
 +.tl{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 28px;margin-top:30px}.tl a{display:flex;align-items:center;gap:16px;padding:12px 0;color:var(--yazi);text-decoration:none}.tl a:hover b{color:var(--link);text-decoration:underline}.tl img,.tl i{width:56px;height:56px;border-radius:50%;background:var(--cizgi);object-fit:cover;flex:none}.tl b,.tl small{display:block}.tl b{font-size:18px}.tl small{color:var(--soluk)}#cuzdanlar{padding-top:0}
 +details p{margin:0 0 20px;color:var(--soluk);max-width:65ch}
-+footer{background:var(--komur);color:#cdd3dd;padding:36px 0}footer .en{display:grid;gap:18px}footer p{margin:0;font-size:15px}footer>.en>p{max-width:80ch}.altm{display:flex;flex-wrap:wrap;gap:14px 34px;align-items:center}.altm nav{display:flex;flex-wrap:wrap;gap:4px 22px;flex:1 1 420px}.ilet{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px}.altm nav a,.ilet a{color:#dfe3ea;text-underline-offset:3px;padding:8px 0;font-size:16px}
++footer{background:var(--komur);color:#cdd3dd;padding:36px 0}footer .en{display:grid;gap:18px}footer p{margin:0;font-size:15px}footer>.en>p{max-width:80ch}.altm{display:flex;flex-wrap:wrap;gap:14px 34px;align-items:center}.altm nav{display:flex;flex-wrap:wrap;gap:4px 22px;flex:1 1 420px}.ilet{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px}.diller{display:flex;flex-wrap:wrap;gap:0 18px}.diller a{color:#cdd3dd;font-size:15px;padding:7px 0;text-underline-offset:3px}.diller [aria-current]{color:#fff;font-weight:650;text-decoration:none}.altm nav a,.ilet a{color:#dfe3ea;text-underline-offset:3px;padding:8px 0;font-size:16px}
 +dialog{border:0;border-radius:20px;padding:26px;width:min(380px,calc(100vw - 32px));color:var(--yazi)}dialog::backdrop{background:#0009}dialog h2{font-size:23px}#secL{display:grid;gap:8px;margin:18px 0}#secL button{display:flex;align-items:center;gap:12px;min-height:54px;border:1.5px solid var(--cizgi);background:#fff;border-radius:12px;padding:0 14px;font-weight:650;cursor:pointer}#secL button:hover{border-color:var(--link)}#secL img{width:30px;height:30px;border-radius:7px}
 +.buyuk{font-size:20px;color:var(--soluk);margin:20px 0 0}.deney{background:#f1f4f8;border-radius:20px;padding:26px}.deney input{width:100%;height:44px;accent-color:var(--link);margin:10px 0}.deney .kucuk{margin:14px 0 0}
 +#dL{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:8px}#dL li{margin:0;padding:0}#dL button{width:100%;min-height:86px;border:0;border-radius:13px;background:#fff;cursor:pointer;padding:10px 6px;display:grid;align-content:center;gap:2px}#dL span{font-size:15px;color:var(--soluk);overflow-wrap:anywhere}#dL b{font-size:22px}#dL button:hover{outline:2px solid var(--mavi)}#dL [aria-pressed=false]{background:transparent;box-shadow:inset 0 0 0 1.5px #b9c1cd}#dL [aria-pressed=false] b{font-size:15px;font-weight:600;line-height:33px;color:var(--soluk)}
@@ -49399,7 +49945,7 @@ index 0000000..8971b83
 +.bilinen{margin:0;padding-inline-start:22px;max-width:75ch}.bilinen li{margin-bottom:12px;padding-inline-start:4px}#kpNot{background:#363843;border-radius:12px;padding:12px 16px;color:#fff;font-size:17px}#kpNot a{color:var(--mavi)}#kpS{margin-top:26px}#kontrat .dg{margin-top:20px}#kurK h3{font-size:19px;margin:22px 0 8px}#kurK .iyi{color:#176b40}
 +@media(max-width:1000px){.ikili{grid-template-columns:1fr}}
 +/* whitepaper */
-+.wpd{display:flex;gap:6px;background:#363843;border-radius:12px;padding:4px}.wpd button{border:0;background:none;color:#dfe3ea;min-height:44px;padding:0 18px;border-radius:9px;font-weight:650;cursor:pointer}.wpd [aria-pressed=true]{background:#fff;color:var(--yazi)}
++.wpd{display:flex;gap:6px;background:#363843;border-radius:12px;padding:4px}.wpd a{display:flex;align-items:center;color:#dfe3ea;min-height:44px;padding:0 18px;border-radius:9px;font-weight:650;text-decoration:none}.wpd [aria-current]{background:#fff;color:var(--yazi)}
 +.metin{max-width:860px;padding-block:54px 90px;font-size:18px;line-height:1.65}.metin h2{font-size:28px;margin:48px 0 14px}.metin p{margin:0 0 16px}.metin li{margin-bottom:10px}.metin ul,.metin ol{margin:0 0 18px;padding-inline-start:24px}.metin .tablo{margin:8px 0 24px;border:1px solid var(--cizgi);border-radius:16px;overflow:hidden}.metin .tablo th,.metin .tablo td{font-size:16.5px;line-height:1.5}.metin .tablo tr:first-child>*{border-top:0}.metin tbody th{width:34%;font-weight:650}.metin .say th,.metin .say td{text-align:end}.metin .say :is(th,td):first-child{text-align:start}
 +.kapak{display:flex;align-items:center;gap:24px;padding-bottom:8px}.kapak p{margin:0;line-height:1.35}.kbas1{font-size:32px;font-weight:750}.kbas2{font-size:20px}.kbas3{color:var(--soluk);font-size:16px}
 +.metin .akis{list-style:none;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:26px;margin:20px 0 26px}.akis li{position:relative;background:#e3effb;border-radius:14px;padding:16px;margin:0;font-size:16px;line-height:1.4}.akis b{display:block;font-size:18px;margin-bottom:3px}.akis li+li::before{content:"";position:absolute;inset-inline-start:-19px;top:50%;width:11px;height:11px;margin-top:-6px;border:solid var(--link);border-width:2.5px 2.5px 0 0;transform:rotate(45deg)}
@@ -49415,7 +49961,7 @@ index 0000000..8971b83
 +@media print{.wp .ust,.wp footer,.wp .kahraman,#oner{display:none!important}.wp .metin{max-width:none;padding:0;font-size:10.5pt;line-height:1.5}.wp .metin h2{font-size:15pt;margin:20pt 0 6pt;break-after:avoid}.wp .metin p{margin-bottom:7pt}.wp .metin li{margin-bottom:4pt}.wp .kbas1{font-size:26pt}.wp .kbas2{font-size:15pt}.wp .kbas3{font-size:10.5pt}.wp .metin .tablo th,.wp .metin .tablo td{font-size:9.5pt;padding:5pt 8pt}.wp .metin .tablo,.wp .metin .akis{break-inside:avoid}.wp .metin h3{font-size:12pt;margin:13pt 0 4pt;break-after:avoid}.wp .metin .uyariK{font-size:10.5pt;padding:8pt 11pt}.wp .metin tr{break-inside:avoid}.wp .bir{break-inside:avoid}.wp .metin .akis{grid-template-columns:repeat(4,minmax(0,1fr));gap:18pt;margin:10pt 0 14pt}.wp .akis li+li::before{inset-inline-start:-13pt;top:50%;margin:-6px 0 0;transform:rotate(45deg)}.wp .akis li{font-size:9.5pt;padding:9pt}.wp .akis b{font-size:11pt}.wp a{color:inherit;text-decoration:none}.wp *{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{size:A4;margin:18mm 17mm 18mm}}
 diff --git a/cmd/geth/tbweb/site/site.js b/cmd/geth/tbweb/site/site.js
 new file mode 100644
-index 0000000..2c50b5f
+index 0000000..69a61ab
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/site.js
 @@ -0,0 +1,131 @@
@@ -49464,7 +50010,7 @@ index 0000000..2c50b5f
 +// ---------- cuzdan ----------
 +// Telefonun tarayicisinda cuzdan eklentisi olmaz: sayfa cuzdan uygulamasinin icinde acilir
 +const TEL = /Android|iPhone|iPad/i.test(navigator.userAgent);
-+const uygulamalar = () => { const u = KOK + '/'; return [['MetaMask', 'https://link.metamask.io/dapp/' + u.slice(8)], ['Trust Wallet', 'https://link.trustwallet.com/open_url?coin_id=60&url=' + encodeURIComponent(u)]].map(([ad, h]) => el('a', { className: 'dg cizgi', href: h }, ad)); };
++const uygulamalar = () => { const u = KOK + (ONIZ ? '/' : location.pathname); return [['MetaMask', 'https://link.metamask.io/dapp/' + u.slice(8)], ['Trust Wallet', 'https://link.trustwallet.com/open_url?coin_id=60&url=' + encodeURIComponent(u)]].map(([ad, h]) => el('a', { className: 'dg cizgi', href: h }, ad)); };
 +const bulunan = new Map();
 +addEventListener('eip6963:announceProvider', e => { const d = e.detail; if (d?.info?.uuid && d.provider) bulunan.set(d.info.uuid, d); });
 +dispatchEvent(new Event('eip6963:requestProvider'));
@@ -49550,37 +50096,19 @@ index 0000000..2c50b5f
 +}
 +ciz(); ozetAl(ciz); indirAl(); tokenCiz(); if (!ONIZ) { setInterval(() => document.hidden || ozetAl(seritCiz), 10000); setInterval(() => { if (hesap && !document.hidden) yenile(); }, 15000); }
 +if (/Android|iPhone|iPad|Mobile/.test(navigator.userAgent)) { $('w1D').open = false; $('w2D').open = true; } // telefonda telefon anlatimi acik gelir
-diff --git a/cmd/geth/tbweb/site/sitemap.xml b/cmd/geth/tbweb/site/sitemap.xml
-new file mode 100644
-index 0000000..cf5072f
---- /dev/null
-+++ b/cmd/geth/tbweb/site/sitemap.xml
-@@ -0,0 +1,12 @@
-+<?xml version="1.0" encoding="UTF-8"?>
-+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-+<url><loc>https://tipboxcoin.net/</loc></url>
-+<url><loc>https://tipboxcoin.net/mining/</loc></url>
-+<url><loc>https://tipboxcoin.net/tokenomics/</loc></url>
-+<url><loc>https://tipboxcoin.net/lock/</loc></url>
-+<url><loc>https://tipboxcoin.net/whitepaper/</loc></url>
-+<url><loc>https://tipboxcoin.net/bridge/</loc></url>
-+<url><loc>https://tipboxcoin.net/usdt/</loc></url>
-+<url><loc>https://tipboxcoin.net/security/</loc></url>
-+<url><loc>https://tipboxcoin.net/explorer/</loc></url>
-+</urlset>
 diff --git a/cmd/geth/tbweb/site/tokenomics/index.html b/cmd/geth/tbweb/site/tokenomics/index.html
 new file mode 100644
-index 0000000..120460d
+index 0000000..392e94e
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/tokenomics/index.html
 @@ -0,0 +1,43 @@
 +<!DOCTYPE html>
-+<html lang="en" data-baslik="tkH">
++<html lang="en" data-baslik="tkH" data-aciklama="acTk">
 +<head>
 +<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 +<title>TIPX tokenomics · TipBoxCoin</title>
-+<meta name="description" content="Supply, distribution and halving schedule of TIPX.">
-+<meta property="og:title" content="TIPX tokenomics · TipBoxCoin"><meta property="og:description" content="Supply, distribution and halving schedule of TIPX."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/tokenomics/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
++<meta name="description" content="There can be at most 100 million TIPX. Mining distributes 80%, and 20% is the locked project reserve. The block reward halves about every four years.">
++<meta property="og:title" content="TIPX tokenomics · TipBoxCoin"><meta property="og:description" content="There can be at most 100 million TIPX. Mining distributes 80%, and 20% is the locked project reserve. The block reward halves about every four years."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/tokenomics/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
 +<meta name="theme-color" content="#24252c"><link rel="icon" href="/logo.png?b=96"><link rel="stylesheet" href="/site.css">
 +</head>
 +<body class="ic">
@@ -62983,17 +63511,17 @@ HcmV?d00001
 
 diff --git a/cmd/geth/tbweb/site/whitepaper/index.html b/cmd/geth/tbweb/site/whitepaper/index.html
 new file mode 100644
-index 0000000..d559fe8
+index 0000000..ace88ec
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/whitepaper/index.html
 @@ -0,0 +1,341 @@
 +<!DOCTYPE html>
-+<html lang="en" data-baslik="mw">
++<html lang="en" data-baslik="mw" data-aciklama="acWp">
 +<head>
 +<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 +<title>Whitepaper · TipBoxCoin</title>
-+<meta name="description" content="TipBoxCoin whitepaper: equal tips, the network, mining, the bridge, tokenomics, risks.">
-+<meta property="og:title" content="Whitepaper · TipBoxCoin"><meta property="og:description" content="TipBoxCoin whitepaper: equal tips, the network, mining, the bridge, tokenomics, risks."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/whitepaper/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
++<meta name="description" content="The TipBoxCoin whitepaper: equal tips in TIPX and USDT, the network, mining, the bridge, tokenomics, roadmap and risks.">
++<meta property="og:title" content="Whitepaper · TipBoxCoin"><meta property="og:description" content="The TipBoxCoin whitepaper: equal tips in TIPX and USDT, the network, mining, the bridge, tokenomics, roadmap and risks."><meta property="og:type" content="website"><meta property="og:url" content="https://tipboxcoin.net/whitepaper/"><meta property="og:image" content="https://tipboxcoin.net/og.png"><meta name="twitter:card" content="summary_large_image">
 +<meta name="theme-color" content="#24252c"><link rel="icon" href="/logo.png?b=96"><link rel="stylesheet" href="/site.css">
 +</head>
 +<body class="ic wp">
@@ -63005,7 +63533,7 @@ index 0000000..d559fe8
 +
 +<main>
 +<section class="kahraman dar"><div class="en"><h1 data-t="mw">Whitepaper</h1><p data-t="wpY">The whitepaper is available in English and Turkish.</p>
-+ <div class="dugmeler"><a class="dg" id="wpP" href="/whitepaper/TipBoxCoin-Whitepaper-en.pdf" download data-t="wpI">Download PDF</a><div class="wpd" role="group" aria-label="Language"><button type="button" data-wp="en" lang="en" aria-pressed="true">English</button><button type="button" data-wp="tr" lang="tr" aria-pressed="false">Türkçe</button></div></div></div></section>
++ <div class="dugmeler"><a class="dg" id="wpP" href="/whitepaper/TipBoxCoin-Whitepaper-en.pdf" download data-t="wpI">Download PDF</a><div class="wpd" role="group" aria-label="Language"><a href="/whitepaper/" hreflang="en" lang="en" aria-current="page">English</a><a href="/tr/whitepaper/" hreflang="tr" lang="tr">Türkçe</a></div></div></div></section>
 +
 +<article class="en metin" id="wp-en" lang="en" dir="ltr">
 +<header class="kapak"><img src="/logo.png?b=320" alt="" width="120" height="120"><div><p class="kbas1">TipBoxCoin (TIPX)</p><p class="kbas2">One tip. The whole team.</p><p class="kbas3">Whitepaper 1.2 · December 2026</p></div></header>
@@ -76641,21 +77169,17 @@ HcmV?d00001
 
 diff --git a/cmd/geth/tbweb/site/whitepaper/whitepaper.js b/cmd/geth/tbweb/site/whitepaper/whitepaper.js
 new file mode 100644
-index 0000000..69cb218
+index 0000000..e1c1e77
 --- /dev/null
 +++ b/cmd/geth/tbweb/site/whitepaper/whitepaper.js
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,9 @@
 +'use strict';
-+// Metin Ingilizce ve Turkce; site hangi dilde acilirsa acilsin digerine duge ile gecilir
-+let wp = '';
-+function wpSec(d) {
-+  for (const x of ['en', 'tr']) $('wp-' + x).hidden = x !== d;
-+  for (const b of document.querySelectorAll('[data-wp]')) b.setAttribute('aria-pressed', b.dataset.wp === d);
++// Metin Ingilizce ve Turkce, her birinin kendi adresi var; sunucu yalnizca adresin dilindeki metni gonderir
++CIZ.push(() => {
++  const d = $('wp-tr') && (dil === 'tr' || !$('wp-en')) ? 'tr' : 'en';
++  for (const x of ['en', 'tr']) if ($('wp-' + x)) $('wp-' + x).hidden = x !== d;
 +  $('wpP').href = `/whitepaper/TipBoxCoin-Whitepaper-${d}.pdf`;
-+}
-+for (const b of document.querySelectorAll('[data-wp]')) b.onclick = () => wpSec(wp = b.dataset.wp);
-+CIZ.push(() => wpSec(wp || (dil === 'tr' ? 'tr' : 'en')));
-+$('dil').addEventListener('change', () => { wp = ''; ciz(); });
++});
 +ciz();
 +ozetAl(() => { if (ozet.kilitHata) return; for (const e of document.querySelectorAll('[data-k]')) e.hidden = (e.dataset.k === '1') !== !!ozet.kilit; });
 diff --git a/cmd/geth/tbweb/sozlesmeler.json b/cmd/geth/tbweb/sozlesmeler.json
