@@ -5,6 +5,16 @@
 
 TipBoxCoin is a public proof-of-work blockchain built for tips. A guest scans a QR code and leaves a tip in TIPX or USDT. A contract credits it in equal parts to everyone working at the business at that moment, from the waiter to the gardener, and pays it to their own wallets every 15 days. A manager decides who is on the staff list, but cannot change the shares or withdraw the money.
 
+## Tip tokens for businesses (trial)
+
+A hotel, café or restaurant can have tip tokens with its own name and logo. Guests get tokens at check-in or buy them at the reception, and give them to one person or to the whole team. The business pays its staff once a week from one list, and the staff confirm on their phones.
+
+Everything runs in the browser, in 11 languages: no wallet, no app and no software to install.
+
+[How it works](https://tipboxcoin.net/business/) · [Try it](https://tipboxcoin.net/try/)
+
+The trial runs the real contract, [`TipTokens.sol`](contracts/TipTokens.sol), in a separate copy in memory. It does not use the live network, real TIPX or real money.
+
 ## Mine TIPX
 
 Mining runs on an ordinary processor. No graphics card is needed.
@@ -79,12 +89,13 @@ The contracts are in [`contracts/`](contracts). None of them has an upgrade func
 |---|---|---|
 | `BahsisHavuzu.sol` | TipBoxCoin, first block | Tip pools |
 | `TipBox.sol` | TipBoxCoin, first block | Direct tips and gift links |
-| `TokenFabrikasi.sol` | TipBoxCoin, first block | Tokens of businesses |
+| `TokenFabrikasi.sol` | TipBoxCoin, first block | Tokens issued after an application |
 | `ReserveLock.sol` | TipBoxCoin | Holds the project reserve |
 | `TipPools.sol` | BNB Smart Chain | Tip pools in USDT, installed on 29 December 2026: [`0xDdB15bcDD55B63259EB6630bEb3bd4dcc2D51d09`](https://bscscan.com/address/0xDdB15bcDD55B63259EB6630bEb3bd4dcc2D51d09). Page: [tipboxcoin.net/usdt](https://tipboxcoin.net/usdt/) |
 | `TipxBridge.sol` | Both | The TIPX bridge, installed on 29 December 2026. Vault on TipBoxCoin: `0x69D323BfDd481F8bEF8b09a1f8014A9181643BE1`. TIPX token on BNB Smart Chain: [`0xf8eCc15156DFEf6119ddd5cf7409518537A24347`](https://bscscan.com/token/0xf8eCc15156DFEf6119ddd5cf7409518537A24347). Page: [tipboxcoin.net/bridge](https://tipboxcoin.net/bridge/) |
+| `TipTokens.sol` | Trial only, not on the live network yet | Tip tokens of a business: check-in gifts, sales at the reception, equal shares, weekly payment, locked TIPX for every token |
 
-All contracts were compiled with Solidity 0.8.30 (optimizer 200, Cancun) and OpenZeppelin Contracts 5.6.1. The compiler inputs for checking the contracts on an explorer are in [`contracts/verify/`](contracts/verify). The bridge depends on two signers run by the project and starts with small daily limits.
+All contracts were compiled with Solidity 0.8.30 (optimizer 200, Cancun; `TipTokens.sol` also with via-IR) and OpenZeppelin Contracts 5.6.1. The compiler inputs for checking the contracts on an explorer are in [`contracts/verify/`](contracts/verify). The bridge depends on two signers run by the project and starts with small daily limits.
 
 **No independent firm has audited these contracts yet.** The project’s own review of 29 December 2026 lists what we found, what is fixed and what remains open: [English](audits/2026-12-29-security-review-en.md), [Türkçe](audits/2026-12-29-security-review-tr.md).
 
