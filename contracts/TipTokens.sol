@@ -3,13 +3,12 @@ pragma solidity 0.8.30;
 
 /// @title TipBoxCoin business tokens
 /// @notice A business gives tokens to its guests. Guests give them to the staff or spend them at an activity of the business,
-///         and the business pays the staff for them. Like the chips of a casino, a token means something only at the business
-///         that gave it.
+///         and the business pays the staff for them. A token means something only at the business that gave it.
 ///  - A token never moves to an ordinary wallet. It is in the vault of its business, on the card of a guest, which is a key on
 ///    the guest's phone, or with a member of staff.
 ///  - Every check-in brings its gift once. The key that hands out these gifts and the desks where guests buy more tokens are
-///    separate: a desk cannot give anything away. Gifts expire; tokens that a guest has bought do not, and what is left of
-///    them can be handed back for the money.
+///    separate: a desk cannot give anything away. Gifts expire; tokens that a guest has bought do not, so they are still there
+///    at the next visit. Guests never get money for tokens. Only the staff and partners of the business are paid for them.
 ///  - For every token that exists, TIPX is locked here. On pay day the business says whom it has paid, and each of them confirms
 ///    or denies it. Whoever has not been paid within 30 days can take the locked TIPX instead.
 ///  - A gift for the whole team is shared equally by everyone who is on the team at that moment. There are no roles and no
@@ -137,7 +136,7 @@ contract TipTokens {
     event OrderPaid(uint256 indexed id, address indexed signer, uint256 fee, uint256 destroyed);
     event CardGiven(uint256 indexed id, address indexed card, bytes32 indexed stay, uint256 amount, uint64 until, uint8 use);
     event Sold(uint256 indexed id, address indexed card, address indexed desk, uint256 amount);
-    event HandedBack(uint256 indexed id, address indexed card, uint256 amount);
+    event CardMoved(uint256 indexed id, address indexed from, address indexed to, uint256 amount);
     event Refunded(uint256 indexed id, address indexed card, uint256 indexed activity, uint256 amount);
     event CardClosed(uint256 indexed id, address indexed card, uint256 returned);
     event GivenToTeam(uint256 indexed id, address indexed card, uint256 amount, uint256 people);
@@ -400,6 +399,7 @@ contract TipTokens {
         if (until <= block.timestamp || until > block.timestamp + 400 days) revert BadDate();
         Card storage c = _fill(id, card, amount, CAN_GIVE);
         if (stays[id][stay]) revert AlreadyGiven();
+        _returnExpired(id, card, c);
         if (use == 0 || use > FOR_STAFF + FOR_ACTIVITIES || (c.left != 0 && c.use != use)) revert WrongCard();
         stays[id][stay] = true;
         c.left += amount;
@@ -441,23 +441,42 @@ contract TipTokens {
         uint256 id = c.id;
         if (id == 0 || (rightsOf(id, _sender()) & CAN_GIVE == 0 && block.timestamp <= c.until)) revert NotAllowed();
         _charged = id;
+        if (c.left == 0) revert NotEnough();
+        _returnGifts(id, card, c);
+    }
+
+    /// The guest gets a new key, for example because somebody else has seen the link to the old one. Everything on the card
+    /// moves to the new one.
+    function moveCard(address to) external once {
+        address from = _sender();
+        Card storage f = cards[from];
+        Card storage t = cards[to];
+        uint256 id = f.id;
+        _charged = id;
+        if (id == 0 || to == address(0) || to == from || (t.id != 0 && t.id != id)) revert BadAddress();
+        _returnExpired(id, from, f);
+        _returnExpired(id, to, t);
+        uint256 left = f.left;
+        uint256 amount = left + f.bought;
+        if (amount == 0) revert NotEnough();
+        if (left != 0) {
+            if (t.left != 0 && t.use != f.use) revert WrongCard();
+            (t.left, t.use, f.left) = (t.left + left, f.use, 0);
+            if (f.until > t.until) t.until = f.until;
+        }
+        (t.id, t.bought, f.bought) = (id, t.bought + f.bought, 0);
+        emit CardMoved(id, from, to, amount);
+    }
+
+    function _returnExpired(uint256 id, address card, Card storage c) private {
+        if (c.left != 0 && block.timestamp > c.until) _returnGifts(id, card, c);
+    }
+
+    function _returnGifts(uint256 id, address card, Card storage c) private {
         uint256 left = c.left;
-        if (left == 0) revert NotEnough();
         c.left = 0;
         _toVault(id, left);
         emit CardClosed(id, card, left);
-    }
-
-    /// The guest hands back tokens that were bought, and the desk returns the money.
-    function handBack(uint256 amount) external once {
-        address card = _sender();
-        Card storage c = cards[card];
-        _charged = c.id;
-        if (amount == 0 || amount % CENT != 0) revert BadAmount();
-        if (amount > c.bought) revert NotEnough();
-        c.bought -= amount;
-        _toVault(c.id, amount);
-        emit HandedBack(c.id, card, amount);
     }
 
     function _toVault(uint256 id, uint256 amount) private {
